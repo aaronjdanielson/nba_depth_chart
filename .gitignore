@@ -1,0 +1,10 @@
+# environments are rebuilt; data lives in the hub (a spoke holds no data);
+# model weights live in artifacts/, outside git — provenance.json records their hashes
+data/
+artifacts/
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+CLAUDE.md
+

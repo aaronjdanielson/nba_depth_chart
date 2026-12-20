@@ -1,0 +1,73 @@
+"""The only module that reads the hub (portal_pivot_db). Every table read here is listed
+under [[reads]] in spoke.toml, where the hub checks that it exists.
+
+Nothing here reads another spoke's results: the rotation model reads this spoke, so a read the other way would be a cycle."""
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+import pandas as pd
+
+from nba_depth_chart.games import season_of
+
+DB_DIR = Path(os.environ.get("PORTAL_DB_DIR", "~/Dropbox/portal_pivot_db/db")).expanduser()
+# where this spoke writes everything it produces (it holds no data itself)
+OUT = Path(os.environ.get("PORTAL_HANDOFF_DIR", "~/Dropbox/portal_pivot_db/data/handoff")).expanduser() / "nba_depth_chart"
+STANDARD = DB_DIR.parent / "data" / "standard"
+FIRST_SEASON = 2019                             # 2018-19: the first season with inactive lists and stints throughout
+
+
+def connect(db: str) -> sqlite3.Connection:
+    """Read-only connection to one hub database (<PORTAL_DB_DIR>/<db>.db)."""
+    path = DB_DIR / f"{db}.db"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} is missing (set PORTAL_DB_DIR to the hub's db directory)")
+    return sqlite3.connect(f"file:{path}?mode=ro", timeout=120, uri=True)
+
+
+def _sql(query: str, params=()) -> pd.DataFrame:
+    with connect("nba") as con:
+        return pd.read_sql(query, con, params=list(params))
+
+
+_GAMES = "GAME_ID like '002%' and GAME_DATE >= ? and GAME_DATE < ?"
+
+
+def games(before: str) -> pd.DataFrame:
+    """Regular-season games played before a date: game_id, game_date, home_team_id, away_team_id, season (end year)."""
+    g = _sql(f"select GAME_ID game_id, GAME_DATE game_date, HOME_TEAM_ID home_team_id, AWAY_TEAM_ID away_team_id from games where {_GAMES}",
+             (f"{FIRST_SEASON - 1}-09-01", before))
+    g["season"] = g.game_id.map(season_of); g["game_date"] = pd.to_datetime(g.game_date)
+    return g.sort_values(["game_date", "game_id"]).reset_index(drop=True)
+
+
+def roster_rows(before: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(box score rows, official inactive rows) of the games ``games`` returns."""
+    span = (f"{FIRST_SEASON - 1}-09-01", before); which = f"GAME_ID in (select GAME_ID from games where {_GAMES})"
+    return (_sql(f"select GAME_ID, TEAM_ID, PERSON_ID, POSITION, COMMENT, MIN from box_players where {which}", span),
+            _sql(f"select GAME_ID, TEAM_ID, PERSON_ID from game_inactives where {which}", span))
+
+
+def stints(season: int) -> pd.DataFrame:
+    """game_id, team_id, player_id, period, start_time, end_time (game seconds) of one season."""
+    d = pd.read_parquet(stints_path(season), columns=["source_game_id", "source_team_id", "source_player_id", "period", "start_time", "end_time"])
+    return d.rename(columns=lambda c: c.removeprefix("source_"))
+
+
+def stints_path(season: int) -> Path:
+    return STANDARD / "player_stints" / "NBA" / f"{season}.parquet"
+
+
+def listings() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(per season, today's directory): player_id, season, position, height as listed."""
+    a = _sql("select source_player_id player_id, season, position, height from players where league_id = 'NBA' and season >= 2014 and bio_source is not null")
+    b = _sql("select PERSON_ID player_id, LEAGUE_ID, POSITION position, HEIGHT height from player_directory where LEAGUE_ID in ('00', '20') "
+             "order by LEAGUE_ID, PERSON_ID").drop_duplicates("player_id").drop(columns="LEAGUE_ID")
+    return a.astype({"player_id": "int64", "season": "int64"}), b.astype({"player_id": "int64"})
+
+
+def names() -> dict[int, str]:
+    d = _sql("select PERSON_ID, PLAYER_FIRST_NAME f, PLAYER_LAST_NAME l from player_directory order by LEAGUE_ID desc")
+    return {int(r.PERSON_ID): f"{r.f or ''} {r.l or ''}".strip() for r in d.itertuples(index=False)}

@@ -1,0 +1,56 @@
+# How to operate this spoke: the spoke standard, ~/Dropbox/portal_pivot_db/docs/SPOKES.md.
+standard = 2
+name = "nba_depth_chart"
+role = "model"
+package = "nba_depth_chart"
+
+[env]
+python = ".venv/bin/python"
+lock = "requirements.lock"
+setup = "/opt/homebrew/bin/python3.11 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt && .venv/bin/python -m pip freeze > requirements.lock"
+
+[commands]
+test = ".venv/bin/python -m pytest tests -q"
+update = ".venv/bin/python scripts/update.py"
+
+# Every read is in nba_depth_chart/hub.py. No other spoke's results are read: the rotation model reads this one.
+[[reads]]
+db = "nba"
+table = "games"
+columns = ["GAME_ID", "GAME_DATE", "HOME_TEAM_ID", "AWAY_TEAM_ID"]
+
+[[reads]]
+db = "nba"
+table = "box_players"
+columns = ["GAME_ID", "TEAM_ID", "PERSON_ID", "POSITION", "COMMENT", "MIN"]
+
+[[reads]]
+db = "nba"
+table = "game_inactives"
+columns = ["GAME_ID", "TEAM_ID", "PERSON_ID"]
+
+# position and height by season, and the directory where a season has no listing
+[[reads]]
+db = "nba"
+table = "players"
+columns = ["league_id", "season", "source_player_id", "position", "height", "bio_source"]
+
+[[reads]]
+db = "nba"
+table = "player_directory"
+columns = ["PERSON_ID", "LEAGUE_ID", "POSITION", "HEIGHT", "PLAYER_FIRST_NAME", "PLAYER_LAST_NAME"]
+
+# data/standard/player_stints/NBA/<season>.parquet: R3 has no form for files, so their registry stands for them
+[[reads]]
+db = "nba"
+table = "standard_files"
+columns = ["dataset", "league_id", "season", "path", "built_at"]
+
+[weights]                       # fitted charts: one directory per version, never overwritten; scripts/promote.py changes what is in service
+root = "artifacts"
+in_service = "artifacts/IN_SERVICE.json"
+
+[outputs]                       # results the hub imports: one version directory per build
+root = "$PORTAL_HANDOFF_DIR/nba_depth_chart"
+status = "$PORTAL_HANDOFF_DIR/nba_depth_chart/last_run.json"
+in_service = "hub:nba_depth_chart"
