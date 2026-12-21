@@ -8,8 +8,9 @@ replacements   one row per team and ordered pair (who is out, who comes in), bef
 In ``current`` and ``replacements`` the available players are those of the team's last game. The opponent is not known, so its
 terms are left out. A player who has changed teams since is on the old team's list until they are listed by the new one.
 
-The tables carry the inputs of the chart they are written with. A chart fitted before an input existed has no column for it,
-and none of ``history_pairs``: its tables are the ones it wrote then."""
+The tables carry the inputs of the chart they are written with: its features and vacancy inputs. A chart fitted before an input
+existed has no column for it, and one fitted before the pair's own history none of ``history_pairs``: its tables are the ones it
+wrote then."""
 from __future__ import annotations
 
 import numpy as np
@@ -17,7 +18,7 @@ import pandas as pd
 
 from nba_depth_chart.chart import Chart, priority_inputs, projected_build
 from nba_depth_chart.games import HEIGHT_IN, POSITIONS
-from nba_depth_chart.history import FEATURES, PAIR_STATS, History, Row
+from nba_depth_chart.history import PAIR_STATS, History, Row
 from nba_depth_chart.replacement import PAIR_HISTORY, VACANCY, pair_inputs, pair_rates, rates, vacancy_inputs
 
 KEYS = {"history": ["game_id", "team_id", "person_id"], "current": ["team_id", "person_id"], "replacements": ["team_id", "out_person_id", "in_person_id"],
@@ -37,8 +38,8 @@ def start_probabilities(chart: Chart, r: Row, available: np.ndarray, opponent_bu
 
 def _player_columns(chart: Chart, r: Row) -> dict:
     p = r.roles[:, :5].argmax(1)
-    return {**{f: r.feats[:, k] for k, f in enumerate(FEATURES)}, "position": [POSITIONS[k] for k in p], "height_in": r.roles[:, 5] * HEIGHT_IN[1] + HEIGHT_IN[0],
-            "priority": priority_inputs(r.feats) @ chart.priority}
+    return {**{f: r.feats[:, k] for k, f in enumerate(chart.features)}, "position": [POSITIONS[k] for k in p], "height_in": r.roles[:, 5] * HEIGHT_IN[1] + HEIGHT_IN[0],
+            "priority": priority_inputs(r.feats)[:, :len(chart.priority)] @ chart.priority}
 
 
 def history_table(chart: Chart, rows: list[Row]) -> pd.DataFrame:

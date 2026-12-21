@@ -12,6 +12,10 @@ POSITIONS = ["PG", "SG", "SF", "PF", "C"]
 POSITION_INDEX = {"G": 0, "G-F": 1, "F-G": 1, "F": 2, "F-C": 3, "C-F": 3, "C": 4}     # the league's labels
 DEFAULT_POSITION = 2                            # no listing: a small forward
 HEIGHT_IN = (78.2, 3.3)                         # centre and scale of the height feature; fixed, so a new listing moves nobody else
+# Hollinger's game score: a player's box score line in one number (points, shots made and missed, rebounds, assists, steals,
+# blocks, fouls, turnovers)
+GAME_SCORE = dict(PTS=1.0, FGM=0.4, FGA=-0.7, FTM=0.4, FTA=-0.4, OREB=0.7, DREB=0.3, AST=0.7, STL=1.0, BLK=0.7, PF=-0.4, TOV=-1.0)
+PLAY = ["minutes", "game_score", "plus_minus"]  # what ``rosters`` takes from the box score of an available player
 
 
 def season_of(game_id: str) -> int:
@@ -20,17 +24,21 @@ def season_of(game_id: str) -> int:
 
 
 def rosters(box: pd.DataFrame, inactives: pd.DataFrame) -> pd.DataFrame:
-    """game_id, team_id, player_id, available, starter_box: the box score, then the official inactive list, which wins.
+    """game_id, team_id, player_id, available, starter_box, and ``PLAY``: the box score, then the official inactive list, which wins.
 
     An available player who did not play (a coach's decision) is available; a player the box score marks as not dressed or
-    inactive is not."""
+    inactive is not. ``PLAY``: minutes, game score and plus-minus of an available player (a number the box score lacks is zero),
+    nan for one who is not available."""
     note = box.COMMENT.fillna("").str.strip().str.upper()
     out = note.str.startswith(("DND", "NWT", "INACTIVE")) & ~(box.MIN.fillna(0) > 0)
+    num = lambda c: pd.to_numeric(box[c], errors="coerce").fillna(0.0)                                                    # noqa: E731
     a = pd.DataFrame(dict(game_id=box.GAME_ID, team_id=box.TEAM_ID, player_id=box.PERSON_ID, available=~out,
-                          starter_box=box.POSITION.fillna("").str.strip() != ""))
+                          starter_box=box.POSITION.fillna("").str.strip() != "", minutes=num("MIN"),
+                          game_score=sum(w * num(c) for c, w in GAME_SCORE.items()), plus_minus=num("PLUS_MINUS")))
     b = pd.DataFrame(dict(game_id=inactives.GAME_ID, team_id=inactives.TEAM_ID, player_id=inactives.PERSON_ID, available=False, starter_box=False))
-    r = pd.concat([a, b], ignore_index=True).drop_duplicates(["game_id", "team_id", "player_id"], keep="last")
-    return r.astype({"team_id": "int64", "player_id": "int64"}).sort_values(["game_id", "team_id", "player_id"]).reset_index(drop=True)
+    r = pd.concat([a, b.assign(**dict.fromkeys(PLAY, np.nan))], ignore_index=True).drop_duplicates(["game_id", "team_id", "player_id"], keep="last")
+    r.loc[~r.available.astype(bool), PLAY] = np.nan
+    return r.astype({"team_id": "int64", "player_id": "int64", "available": bool}).sort_values(["game_id", "team_id", "player_id"]).reset_index(drop=True)
 
 
 def court_matrix(start: np.ndarray, end: np.ndarray, player: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

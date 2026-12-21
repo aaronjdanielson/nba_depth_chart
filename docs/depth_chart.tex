@@ -14,7 +14,7 @@
 \definecolor{rulegray}{HTML}{D3DBDF}
 \definecolor{codebg}{HTML}{F4F6F7}
 \hypersetup{pdftitle={NBA Depth Charts},
- pdfsubject={Who starts, and who replaces whom: the model of the spoke nba_depth_chart},
+ pdfsubject={Who starts, and who replaces whom: the model of the spoke nba\_depth\_chart},
  pdfauthor={Aaron John Danielson, Portal Pivot Machine Learning}}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0.48em}
@@ -65,7 +65,8 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Specification of \code{nba_depth_chart}, chart \code{2026-12-20_depth_edge} \enspace | \enspace 20 December 2026}
+{\small Specification of \code{nba_depth_chart} \enspace | \enspace 20 December 2026\\
+In service: chart \code{2026-12-20_depth_edge} \enspace | \enspace fitted beside it: \code{2026-12-20_recent_play}}
 
 \begin{keypoint}
 For each team the model produces three things:
@@ -81,6 +82,11 @@ The first two are inputs to the third, so they agree on who steps in and on who 
 The model uses only games played before the one it describes. It is fitted to the 14,117 openings of 2018--19 to 2023--24 and scored on the
 2,460 of 2024--25. It covers the regular season. The code is named in each section; \code{docs/method.md} records how the inputs were chosen and
 what did not help, and \code{docs/theory/depth_chart_theory.pdf} gives the theory that the pair inputs come from.
+
+Two charts are current. The one in service, \code{2026-12-20_depth_edge}, has the inputs of this document but three: recent play
+(Section~\ref{sec:play}), a starter's first game back and how far a player stands behind the missing starters (Section~\ref{sec:law}). The chart
+\code{2026-12-20_recent_play} has all of them; it was fitted the same day and awaits the decision to put it in service. \code{docs/production_model.md}
+gives every learned parameter of the chart in service to the last digit, and how it was trained.
 
 \section{What is known before a game}
 \label{sec:inputs}
@@ -99,6 +105,22 @@ The long averages use $\tau=25$ games and the short ones $\tau=5$. Games missed 
 Two indicators complete the clock. A player is \emph{returning} if they missed at least one of this team's games since their last available one, and
 \emph{new} if their last available game was for another team.
 
+\subsection{Recent play}
+\label{sec:play}
+The clock says how much a player has played, not how well. Three averages of the box score say that (\code{history.History}). Over every earlier game for
+which the box score lists the player as available, for any team and whether or not the rotation is known, let $m_k$ be minutes, $q_k$ plus-minus, and
+$s_k$ the game score:
+\begin{equation}
+ s=\text{PTS}+0.4\,\text{FGM}-0.7\,\text{FGA}-0.4\,(\text{FTA}-\text{FTM})+0.7\,\text{OREB}+0.3\,\text{DREB}+\text{STL}+0.7\,\text{AST}+0.7\,\text{BLK}-0.4\,\text{PF}-\text{TOV}.
+\end{equation}
+With the weights $\omega_k=e^{-(K-k)/\tau}$ of Equation~\eqref{eq:decay},
+\begin{equation}\label{eq:play}
+ \text{game score}=36\,\frac{\sum_k\omega_k s_k+60\times0.3708}{\sum_k\omega_k m_k+60}\quad(\tau=5),\qquad
+ \text{plus-minus}=48\,\frac{\sum_k\omega_k q_k}{\sum_k\omega_k m_k+300}\quad(\tau=25\text{ and }5).
+\end{equation}
+The first is game score per 36 minutes, pulled toward the league's rate (0.3708 a minute in 2018--19 to 2023--24) by 60 minutes of play; the others are
+plus-minus per 48 minutes, pulled toward zero by 300. A player with no history has 13.3 and 0. The chart uses a tenth of each.
+
 \subsection{The team's clock}
 The player's average over teams can describe a role that no longer applies. Four inputs use this team only: whether the player started its last
 game; whether they started both of its last two games this season; $\ell$, the share of this season's available games with the team that they started;
@@ -106,7 +128,8 @@ and $\ell\min(n,10)/10$, where $n$ is how many games that share rests on.
 
 \subsection{The team's games this season}
 For each earlier game of the team this season whose rotation is known in every second, the model also keeps who was available and who started
-(\code{history.History.past}). Section~\ref{sec:law} uses them to ask what the team did when the same players could play.
+(\code{history.History.past}). Section~\ref{sec:law} uses them to ask what the team did when the same players could play, and whether a player is
+back from an absence for the first game.
 
 \subsection{Position and height}
 The league lists five steps from guard to center (guard, guard-forward, forward, forward-center, center). $k_i\in\{0,\dots,4\}$ is the step of
@@ -159,7 +182,8 @@ A pair has three inputs, each the same for $(i,j)$ and $(j,i)$:
  \text{conflict}\quad & \mathrm{conf}_{ij}=\kappa_{ij}\,(a_{ij}+a_{ji}), \label{eq:conflict}\\
  \text{lift}\quad & \mathrm{lift}_{ij}=\log\frac{T_{ij}+600}{E_{ij}+600},\qquad E_{ij}=\frac{U_{ij}\,U_{ji}}{2880\,C_{ij}} . \label{eq:lift}
 \end{align}
-The depth edge is large when either player stands directly behind the other. Conflict is large for two players of like position who are kept apart,
+The depth edge is large when either player stands directly behind the other; its first term alone, $e_{ij}=a_{ij}\,\mathrm{fill}_{ij}\,\mu_{ij}$, says how
+far $j$ stands behind $i$ (\code{replacement.edges}). Conflict is large for two players of like position who are kept apart,
 whoever replaces whom. $E_{ij}$ is the time together to be expected if each played their seconds without regard to the other (a game has 2,880 seconds, and
 $E_{ij}=0$ when $C_{ij}=0$), so lift is positive for two who are played together and negative for two who are kept apart. The 600 seconds, ten minutes of play, keep a
 pair with little shared history near $a=1$ and $\mathrm{lift}=0$. A pair with no history has $\mathrm{depth}_{ij}=r_{d_{ij}}$, $\mathrm{conf}_{ij}=2\kappa_{ij}$ and
@@ -209,21 +233,24 @@ Let $\candidates(A)$ be all fives $S\subseteq A$. Each has the probability (\cod
 The sum runs over every five, so no five is approximated away and a five with an unavailable player has probability zero. A player's own chance is
 $p_i(A)=\sum_{S\ni i}P(S\mid A,O)$, and these add up to five. Only differences between players matter: adding a constant to every player changes nothing.
 
-\textbf{Priority} $\theta_i=w_\theta^\top x_i$ is the player's own record: the eleven inputs of Section~\ref{sec:inputs}, listed in
-Appendix~\ref{app:weights}. It is the same whoever else is available.
+\textbf{Priority} $\theta_i=w_\theta^\top x_i$ is the player's own record: the eleven inputs of the two clocks (Section~\ref{sec:inputs}) and, in the
+chart of recent play, the three of Section~\ref{sec:play}, all listed in Appendix~\ref{app:weights}. It is the same whoever else is available.
 
 \textbf{Vacancy} $v_i(A)=w_v^\top z_i(A)$ is where the graph enters (\code{replacement.vacancy_inputs}). Let $S^-$ be the five that started the team's last game,
-$D=S^-\setminus A$ those of them who are missing, and let $o_j=1$ if $D$ is not empty and $j\notin S^-$, else $0$. The six inputs of player $j$ are
+$D=S^-\setminus A$ those of them who are missing, and let $o_j=1$ if $D$ is not empty and $j\notin S^-$, else $0$. The inputs of player $j$ are
 \begin{align}
  \text{place open}\quad & o_j, \\
  \text{fills the missing}\quad & o_j\,\log\tfrac{1}{|D|}\textstyle\sum_{i\in D}\mathrm{fill}_{ij}, \\
  \text{filled by the missing}\quad & o_j\,\log\tfrac{1}{|D|}\textstyle\sum_{i\in D}\mathrm{fill}_{ji}, \\
  \text{starts gained, missing}\quad & \textstyle\sum_{i\in D}\mathrm{gain}_{ij}, \\
  \text{starts gained, returning}\quad & \textstyle\sum_{i\in A}\rho_i\,s_i\,\mathrm{gain}_{ij}, \\
- \text{starts in like games}\quad & \frac{n_j}{n_j+1}\Bigl(\frac{k_j}{n_j}-\ell_j\Bigr), \label{eq:like}
+ \text{starts in like games}\quad & \frac{n_j}{n_j+1}\Bigl(\frac{k_j}{n_j}-\ell_j\Bigr), \label{eq:like}\\
+ \text{first game back}\quad & \beta_j, \label{eq:back}\\
+ \text{behind the missing}\quad & \textstyle\sum_{i\in D}e_{ij}, \label{eq:behind}
 \end{align}
 where $\rho_i$ indicates a returning player and $s_i$ is their short start rate. The fifth input has a negative weight: it is what a stand-in gives
-back when the starter returns. Adding it lowered the loss on 2023--24 from 1.204 to 1.172.
+back when the starter returns. Adding it lowered the loss on 2023--24 from 1.204 to 1.172. The chart in service has the first six inputs; the chart
+of recent play has all eight.
 
 The sixth asks what the team did in its earlier games that were like tonight's (\code{replacement.like_context}). The team's \emph{core} is the eight listed
 players with the highest long average of minutes, whether or not they can play tonight; of two with the same average, the one with the smaller id. For an earlier game
@@ -236,6 +263,17 @@ and $\ell_j$ is the share of all the season's games with the team that $j$ start
 could play, reduced when few games support it, and zero when $n_j=0$. A team that has already played without a starter has shown whom it starts then; this input
 reads that directly, where the first five infer it from who replaces whom.
 
+The seventh is for a starter who comes back (\code{replacement.first_game_back}). If $j$ can play tonight, was not available for the team's last game with a
+complete rotation, and was available for an earlier one this season, $\beta_j$ is the share of starts in $j$'s last (at most) ten available games before the
+absence, with one game of prior weight toward zero: starts$/($games$+1)$. Otherwise $\beta_j=0$; a player new to the team has no games before the absence.
+Players with $\beta_j\ge0.5$, who had started more than half of those games, started 80.0\% of their first games back in the seasons fitted, and 85.0\% of
+809 in 2024--25. There the chart in service gave them 76.0\% on average and the chart of recent play 79.9\%. The returning indicator of the clock still covers
+everyone else.
+
+The eighth reads the depth edge in the direction of the vacancy (\code{replacement.edges}). The fill rate says who has taken a missing starter's place during
+games, and the depth edge who stands behind whom among the five; only this input asks who stands directly behind the players who are missing. It is not
+limited to players who did not start the last game: a starter can stand behind another and move up.
+
 \textbf{Opponent} $m_i(O)=w_O^\top\bigl[(g_i,b_i,h_i)\odot(\delta_O-\bar\delta)\bigr]$, where $\delta_O$ is the same description of the opponent's projected starters: its
 available players, weighted by their long start rates. $\bar\delta=(0.500,0.215,0.148)$ is the mean over the fitted openings. The term is zero when the
 opponent is not known.
@@ -243,10 +281,10 @@ opponent is not known.
 \textbf{Competition} $\phi_{ij}=w_\phi^\top c_{ij}$ has seven inputs. Three are read from the listed positions: $\ind\{k_i=k_j\}$, $b_ib_j$ and $g_ig_j$ count pairs at one
 position, pairs of bigs and pairs of guards. Four come from the pair's own history (Section~\ref{sec:depth}, \code{replacement.pair_inputs}): $\mathrm{depth}_{ij}$ when both
 started the team's last game, $\mathrm{depth}_{ij}$ when at least one did not, $\mathrm{conf}_{ij}$ and $\mathrm{lift}_{ij}$. The depth edge weighs heavily against a pair of whom
-one did not start the last game ($-3.11$): a player seldom starts beside the one he backs up. It weighs little against two who both started it ($-0.49$): the team has
-just started them together. Conflict has a negative weight and lift a positive one. No pair is forbidden; it is only less likely. Beside these four the count of pairs at
-one position no longer has a negative weight ($+0.19$): what kept two players of one position apart is now carried by conflict and the depth edge, which know whether these
-two have in fact played together.
+one did not start the last game ($-3.11$ in the chart in service, $-2.77$ in the chart of recent play): a player seldom starts beside the one he backs up. It weighs little
+against two who both started it ($-0.49$ and $-0.17$): the team has just started them together. Conflict has a negative weight and lift a positive one. No pair is forbidden;
+it is only less likely. Beside these four the count of pairs at one position no longer has a negative weight ($+0.19$ and $+0.18$): what kept two players of one position
+apart is now carried by conflict and the depth edge, which know whether these two have in fact played together.
 
 \subsection{Fit}
 All weights $w$ are fitted together by penalised maximum likelihood over the observed openings $S_g$:
@@ -258,43 +296,51 @@ happen when the whole list is treated as available (the longest has 26): no avai
 
 \section{Results}
 \label{sec:results}
-A form is chosen by fitting to 2018--19 to 2022--23 and scoring 2023--24. The chosen form is then fitted to 2023--24 as well and scored on 2024--25. Three charts are
+A form is chosen by fitting to 2018--19 to 2022--23 and scoring 2023--24. The chosen form is then fitted to 2023--24 as well and scored on 2024--25. Four charts are
 compared. \emph{Plain} has neither the vacancy inputs, nor the short average of minutes, nor the pair's own history: it is the chart the rotation model has used since October 2026.
-The chart of \emph{19 December} 2026 added the short average of minutes and the first five vacancy inputs. \emph{This chart} adds the starts in like games and the four inputs from
-the pair's own history; on 2023--24 they lowered the loss from 1.172 to 1.096 (\code{docs/method.md} gives the steps).
+The chart of \emph{19 December} 2026 added the short average of minutes and the first five vacancy inputs. The chart of \emph{20 December}, in service, added the starts in like
+games and the four inputs from the pair's own history; on 2023--24 they lowered the loss from 1.172 to 1.096. The chart of \emph{recent play} adds recent play, the first game back
+and the depth behind the missing; on 2023--24 they lowered it from 1.096 to 1.071 (\code{docs/method.md} gives the steps).
 
 \begin{center}
-\small
-\begin{tabularx}{\linewidth}{@{}Yrrrrrrr@{}}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrrrrrrr@{}}
 \toprule
- & & \multicolumn{3}{c}{Log loss} & \multicolumn{3}{c}{Five right} \\
-\cmidrule(lr){3-5}\cmidrule(l){6-8}
-Openings of 2024--25 & Number & Plain & 19 Dec. & This & Plain & 19 Dec. & This \\
+ & & \multicolumn{4}{c}{Log loss} & \multicolumn{4}{c}{Five right} \\
+\cmidrule(lr){3-6}\cmidrule(l){7-10}
+Openings of 2024--25 & Number & Plain & 19 Dec. & 20 Dec. & Recent & Plain & 19 Dec. & 20 Dec. & Recent \\
 \midrule
-All & 2,460 & 1.479 & 1.375 & \textbf{1.284} & 63.8\% & 66.1\% & \textbf{68.4\%} \\
-A starter of the last game missing & 758 & 2.636 & 2.400 & \textbf{2.189} & 32.2\% & 38.0\% & \textbf{43.4\%} \\
-All five there, five changed & 571 & 2.278 & 2.254 & \textbf{2.156} & 41.9\% & 42.2\% & \textbf{44.8\%} \\
-All five there, five unchanged & 1,131 & 0.301 & 0.245 & \textbf{0.236} & 96.0\% & 96.9\% & 97.0\% \\
+All & 2,460 & 1.479 & 1.375 & 1.284 & \textbf{1.249} & 63.8\% & 66.1\% & 68.4\% & 68.6\% \\
+A starter of the last game missing & 758 & 2.636 & 2.400 & 2.189 & \textbf{2.145} & 32.2\% & 38.0\% & 43.4\% & 43.7\% \\
+All five there, five changed & 571 & 2.278 & 2.254 & 2.156 & \textbf{2.087} & 41.9\% & 42.2\% & 44.8\% & 44.5\% \\
+All five there, five unchanged & 1,131 & 0.301 & 0.245 & 0.236 & \textbf{0.225} & 96.0\% & 96.9\% & 97.0\% & \textbf{97.5\%} \\
 \bottomrule
 \end{tabularx}
 \end{center}
 \smallnote{Log loss: mean of $-\log P(S_g)$, lower is better. Five right: the most likely five is the one that started. Bold: the 90\% interval of the
-difference from the chart of 19 December, from resampling games, excludes zero.}
+difference from the chart in service (20 December), from resampling games, excludes zero.}
 
 \begin{itemize}
-\item Over all openings the loss falls by 0.092 from the chart of 19 December, with a 90\% interval of 0.077 to 0.107, and the most likely five is right 2.3 points more often
-(1.5 to 3.3).
-\item The gain is largest with a starter missing: 0.211 (0.176 to 0.246), and 0.447 from the plain chart. When one starter is missing and the other four start, the
-likeliest five that keeps the four names the player who takes the place 58.5\% of the time, against 54.5\% and 46.0\%.
-\item When everyone is available and the coach changes the five anyway, the chart of 19 December was no better than the plain one. This chart is better by 0.098 (0.061 to
-0.136). The loss there is still above 2: the chart sees which change is likely, not why a coach makes one.
-\item The chances are calibrated: players given 50\% to 70\% started 62\% of the time, and players given 2\% to 10\% started 4.3\%. The widest gap is among players
-given 10\% to 30\%, 18\% on average, who started 15\%.
+\item \textbf{Recent play against the chart in service.} Over all openings the loss falls by 0.035 (90\% interval 0.028 to 0.041); with a starter missing by 0.044 (0.027 to
+0.061); when everyone is available and the coach changes the five anyway by 0.069 (0.052 to 0.085); and when the five is unchanged by 0.011 (0.007 to 0.015). The
+largest gains are when everyone is available and two or more players are benched for others who had started this season (2.286 to 2.136), and when one such player goes
+back into the five (1.706 to 1.651).
+\item The most likely five is right 0.2 points more often ($-0.3$ to $+0.8$): the right five gets more probability, but it is seldom moved to the top. When one starter
+is missing and the other four start, the likeliest five that keeps the four names the player who takes the place 58.5\% of the time with either chart of 20 December,
+against 54.5\% for the chart of 19 December and 46.0\% for the plain one.
+\item \textbf{The chart in service against the chart of 19 December}: $-0.092$ (0.077 to 0.107) over all openings and $-0.211$ (0.176 to 0.246) with a starter missing; the most likely
+five is right 2.3 points more often (1.5 to 3.3).
+\item When everyone is available and the coach changes the five anyway, the loss is still above 2: the chart sees which change is likely, not why a coach makes one.
+\item The chances are calibrated. With the chart of recent play, players given 50\% to 70\% started 60.7\% of the time (60.2\% on average), and players given 2\% to 10\%
+started 4.1\% (4.6\%). The widest gap is among players given 10\% to 30\%, 17.6\% on average, who started 15.7\%. The chart in service is much the same (62.0\%, 4.3\% and 15.2\%).
 \end{itemize}
 
-For the chart of 19 December, 2024--25 did not choose the form, but an earlier study of a first replacement rate on that season suggested the direction. For this
-chart the form was fixed on 2023--24 before 2024--25 was scored, and it was scored once. The ideas behind the inputs come from notes written in 2024 and 2025
-(\code{docs/theory}), some of them after that season. So 2024--25 tests the form and the weights; it is not a blind test of the ideas.
+For the chart of 19 December, 2024--25 did not choose the form, but an earlier study of a first replacement rate on that season suggested the direction. For the two charts of
+20 December each form was fixed on 2023--24 before 2024--25 was scored, and each was scored once. The ideas behind the inputs come from notes written in 2024 and 2025
+(\code{docs/theory}), some of them after that season, and from the author's observations of how coaches use players who come back from an absence or play well. So
+2024--25 tests the forms and the weights; it is not a blind test of the ideas. It has now confirmed three forms in turn: each was fixed before it was scored, but the season
+is no longer fresh for the next.
 
 \section{What is stored, and how to use it}
 \label{sec:use}
@@ -317,12 +363,15 @@ File & One row per & Holds \\
 
 \textbf{Tonight's availability is the reader's to supply.} The stored chances assume the last game's available players. A reader who knows more should
 evaluate Equation~\eqref{eq:law} for tonight's set: \code{current.parquet} gives each player's inputs, \code{replacements.parquet} the edges (\code{depth_edge}, \code{conflict} and
-\code{lift} among them), and \code{chart.json} the weights. The starts in like games need the team's earlier games of the season: they are the team's rows of
-\code{history.parquet} with \code{started} not null, each with who was available and who started. Recomputing the stored chances first shows whether the reader's formula
-agrees with this one.
+\code{lift} among them), and \code{chart.json} the weights. The starts in like games and the first game back need the team's earlier games of the season: they
+are the team's rows of \code{history.parquet} with \code{started} not null, each with who was available and who started. The depth behind the missing needs
+$e_{ij}$, from \code{together}, \code{seconds}, \code{fill} and \code{plays_more} of \code{replacements.parquet}. Recomputing the stored chances first shows whether the
+reader's formula agrees with this one.
 
 \textbf{The files follow the chart.} A build carries the inputs of the chart it was written with. With a chart fitted before an input existed, the build is the one that
-chart wrote then: the chart of 19 December has no \code{history_pairs.parquet}, no column \code{starts_like_context}, and no \code{depth_edge}, \code{conflict} or \code{lift}.
+chart wrote then: the chart of 19 December has no \code{history_pairs.parquet}, no column \code{starts_like_context}, and no \code{depth_edge}, \code{conflict} or \code{lift};
+the chart in service has no \code{game_score_short}, \code{plus_minus_long} or \code{plus_minus_short} (in \code{history} and \code{current}), and no \code{first_game_back}
+or \code{behind_missing} (in \code{history}). With the chart in service the code writes the tables it wrote before these inputs existed, value for value.
 
 \textbf{The weights belong to whatever was calibrated to them.} A model that adds these scores to its own should keep its own copy of the weights, read only
 the data afresh, and fit its calibration again before it takes new weights. The rotation model works this way
@@ -340,8 +389,11 @@ players who were available in it; the fill and gain of each past pair are not ke
 \item The pair inputs describe habit, not intent. Two players may have been kept apart by design or by chance: an injury, a recent trade. With no history a pair
 reads as fully apart, at the league's fill rate for its positions.
 \item The ten minutes were compared with five and twenty on 2023--24 (within 0.002 of each other). The numbers of the starts in like games (eight core players,
-a fade of 0.98, one game of prior weight) are first choices and were not tuned.
-\item Games of 2025--26 and later are forecast but have not been scored.
+a fade of 0.98, one game of prior weight) are first choices and were not tuned, and so are those of recent play (5 and 25 games, 60 and 300 minutes) and of the first
+game back (ten games, one game of prior weight).
+\item Recent play reads the box score. Plus-minus credits a player with what the team-mates on court with him did, and game score counts only what the box score records.
+\item Whom a coach plays in close games and against strong opponents was tried and did not lower the loss beside recent play (\code{docs/method.md}).
+\item Games of 2025--26 and later are forecast but have not been scored, and 2024--25 has confirmed three forms in turn (Section~\ref{sec:results}).
 \end{itemize}
 
 \appendix
@@ -365,54 +417,68 @@ The document of 1 November 2026, with the laws that combine the chart with the r
 \label{app:weights}
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{@{}L{0.29\linewidth}Yrrr@{}}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}L{0.27\linewidth}Yrrrr@{}}
 \toprule
-Name in \code{chart.json} & Input & Plain & 19 Dec. & This chart \\
+Name in \code{chart.json} & Input & Plain & 19 Dec. & 20 Dec. & Recent \\
 \midrule
-\multicolumn{5}{@{}l}{\textit{Priority}}\\
-\code{start_long_logit} & log-odds of the long start rate, kept within 0.01 and 0.99 & $-0.01$ & $+0.22$ & $+0.30$ \\
-\code{start_short} & short start rate & $+3.70$ & $+2.53$ & $+0.33$ \\
-\code{minutes_long_48} & long minutes / 48 & $+4.65$ & $-0.97$ & $-2.46$ \\
-\code{minutes_short_48} & short minutes / 48 & --- & $+7.23$ & $+8.94$ \\
-\code{played_long} & long share of available games played & $-0.30$ & $-1.09$ & $+0.11$ \\
-\code{returning} & returning from an absence & $+0.50$ & $+0.55$ & $+0.36$ \\
-\code{new_team} & last available game was for another team & $+0.19$ & $+0.24$ & $+0.84$ \\
-\code{prev_started} & started the team's last game & $+1.79$ & $+2.18$ & $+1.03$ \\
-\code{local_rate} & $\ell$, share of this season's games started & $+2.18$ & $+1.95$ & $+1.67$ \\
-\code{local_rate_x_games} & $\ell\min(n,10)/10$ & $-1.32$ & $-1.34$ & $-1.26$ \\
-\code{started_last2} & started the team's last two games & $+0.58$ & $+0.48$ & $+0.46$ \\
+\multicolumn{6}{@{}l}{\textit{Priority}}\\
+\code{start_long_logit} & log-odds of the long start rate, kept within 0.01 and 0.99 & $-0.01$ & $+0.22$ & $+0.30$ & $+0.32$ \\
+\code{start_short} & short start rate & $+3.70$ & $+2.53$ & $+0.33$ & $+0.29$ \\
+\code{minutes_long_48} & long minutes / 48 & $+4.65$ & $-0.97$ & $-2.46$ & $-2.66$ \\
+\code{minutes_short_48} & short minutes / 48 & --- & $+7.23$ & $+8.94$ & $+7.91$ \\
+\code{played_long} & long share of available games played & $-0.30$ & $-1.09$ & $+0.11$ & $+0.44$ \\
+\code{returning} & returning from an absence & $+0.50$ & $+0.55$ & $+0.36$ & $-0.17$ \\
+\code{new_team} & last available game was for another team & $+0.19$ & $+0.24$ & $+0.84$ & $+0.74$ \\
+\code{prev_started} & started the team's last game & $+1.79$ & $+2.18$ & $+1.03$ & $+1.09$ \\
+\code{local_rate} & $\ell$, share of this season's games started & $+2.18$ & $+1.95$ & $+1.67$ & $+1.54$ \\
+\code{local_rate_x_games} & $\ell\min(n,10)/10$ & $-1.32$ & $-1.34$ & $-1.26$ & $-1.24$ \\
+\code{started_last2} & started the team's last two games & $+0.58$ & $+0.48$ & $+0.46$ & $+0.55$ \\
+\code{game_score_short_10} & game score per 36 minutes, 5 games, / 10 & --- & --- & --- & $+0.50$ \\
+\code{plus_minus_long_10} & plus-minus per 48 minutes, 25 games, / 10 & --- & --- & --- & $+0.27$ \\
+\code{plus_minus_short_10} & plus-minus per 48 minutes, 5 games, / 10 & --- & --- & --- & $+0.46$ \\
 \addlinespace
-\multicolumn{5}{@{}l}{\textit{Vacancy}}\\
-\code{place_open} & a starter is missing, the player did not start the last game & --- & $+2.48$ & $+1.47$ \\
-\code{fills_missing} & log fill rate of the player for the missing & --- & $+0.40$ & $+0.32$ \\
-\code{filled_by_missing} & log fill rate of the missing for the player & --- & $+0.50$ & $+0.29$ \\
-\code{starts_gained_missing} & starts gained without the missing & --- & $+2.27$ & $+1.11$ \\
-\code{starts_gained_returning} & starts gained without those who are back & --- & $-3.14$ & $-1.69$ \\
-\code{starts_like_context} & starts in like games, Equation~\eqref{eq:like} & --- & --- & $+2.09$ \\
+\multicolumn{6}{@{}l}{\textit{Vacancy}}\\
+\code{place_open} & a starter is missing, the player did not start the last game & --- & $+2.48$ & $+1.47$ & $+1.10$ \\
+\code{fills_missing} & log fill rate of the player for the missing & --- & $+0.40$ & $+0.32$ & $+0.18$ \\
+\code{filled_by_missing} & log fill rate of the missing for the player & --- & $+0.50$ & $+0.29$ & $+0.27$ \\
+\code{starts_gained_missing} & starts gained without the missing & --- & $+2.27$ & $+1.11$ & $+1.25$ \\
+\code{starts_gained_returning} & starts gained without those who are back & --- & $-3.14$ & $-1.69$ & $-1.51$ \\
+\code{starts_like_context} & starts in like games, Equation~\eqref{eq:like} & --- & --- & $+2.09$ & $+1.87$ \\
+\code{first_game_back} & a starter's first game back, Equation~\eqref{eq:back} & --- & --- & --- & $+1.17$ \\
+\code{behind_missing} & depth behind the missing, Equation~\eqref{eq:behind} & --- & --- & --- & $+1.71$ \\
 \addlinespace
-\multicolumn{5}{@{}l}{\textit{Opponent}}\\
-\code{guard_x_guards} & guard $\times$ opponent's guards & $+0.04$ & $-0.06$ & $+0.00$ \\
-\code{big_x_bigs} & big $\times$ opponent's bigs & $+0.46$ & $+0.50$ & $+0.64$ \\
-\code{height_x_height} & height $\times$ opponent's height & $+0.07$ & $+0.07$ & $+0.10$ \\
+\multicolumn{6}{@{}l}{\textit{Opponent}}\\
+\code{guard_x_guards} & guard $\times$ opponent's guards & $+0.04$ & $-0.06$ & $+0.00$ & $+0.00$ \\
+\code{big_x_bigs} & big $\times$ opponent's bigs & $+0.46$ & $+0.50$ & $+0.64$ & $+0.65$ \\
+\code{height_x_height} & height $\times$ opponent's height & $+0.07$ & $+0.07$ & $+0.10$ & $+0.10$ \\
 \addlinespace
-\multicolumn{5}{@{}l}{\textit{Competition}}\\
-\code{same_position} & pairs at one position & $-0.32$ & $-0.26$ & $+0.19$ \\
-\code{two_bigs} & pairs of bigs & $-0.65$ & $-0.44$ & $-0.23$ \\
-\code{two_guards} & pairs of guards & $-0.16$ & $-0.15$ & $-0.10$ \\
-\code{depth_edge_starters} & depth edge, both started the last game & --- & --- & $-0.49$ \\
-\code{depth_edge_other} & depth edge, at least one did not & --- & --- & $-3.11$ \\
-\code{conflict} & conflict, Equation~\eqref{eq:conflict} & --- & --- & $-0.45$ \\
-\code{lift} & lift, Equation~\eqref{eq:lift} & --- & --- & $+0.27$ \\
+\multicolumn{6}{@{}l}{\textit{Competition}}\\
+\code{same_position} & pairs at one position & $-0.32$ & $-0.26$ & $+0.19$ & $+0.18$ \\
+\code{two_bigs} & pairs of bigs & $-0.65$ & $-0.44$ & $-0.23$ & $-0.33$ \\
+\code{two_guards} & pairs of guards & $-0.16$ & $-0.15$ & $-0.10$ & $-0.09$ \\
+\code{depth_edge_starters} & depth edge, both started the last game & --- & --- & $-0.49$ & $-0.17$ \\
+\code{depth_edge_other} & depth edge, at least one did not & --- & --- & $-3.11$ & $-2.77$ \\
+\code{conflict} & conflict, Equation~\eqref{eq:conflict} & --- & --- & $-0.45$ & $-0.43$ \\
+\code{lift} & lift, Equation~\eqref{eq:lift} & --- & --- & $+0.27$ & $+0.31$ \\
 \bottomrule
 \end{tabularx}
 \end{center}
+\noindent 20 Dec.: \code{2026-12-20_depth_edge}, the chart in service.\\
+Recent: \code{2026-12-20_recent_play}, fitted beside it.\\
+\code{docs/production_model.md} gives every weight of the chart in service to the last digit.
+
 A weight is the effect of its input with the others held fixed, and the inputs overlap. Long minutes, for example, have a negative weight only beside short
 minutes: what counts is recent minutes, and a fall from a higher long average counts against a player. The earlier weights moved in the same way when the new inputs came in.
 The short start rate and the last game's five count for less than on 19 December ($+0.33$ and $+1.03$, from $+2.53$ and $+2.18$) beside the starts in like games and the
-depth edge, which say part of what they said.
+depth edge, which say part of what they said. In the chart of recent play the returning indicator turns negative ($-0.17$) beside the first game back ($+1.17$): a regular
+starter's return now has its own input, and the indicator speaks for those who were not regular starters before the absence. The depth edge of two starters of the last
+game weighs less ($-0.17$ against $-0.49$) beside the depth behind the missing.
 
 \code{chart.json} also holds the fixed numbers of the formulas under \code{constants}: the league's fill rates $r_d$, the five positions in order, the $0.7$ of
-$\kappa$, the 600 and 2,880 seconds, the core of eight, the fade $0.98$, the prior weight of one game and the floor $10^{-4}$. A chart is refused by the code if one of them
-differs from the code's own.
+$\kappa$, the 600 and 2,880 seconds, the core of eight, the fade $0.98$, the prior weight of one game and the floor $10^{-4}$; and, in the chart of recent play, the ten games
+and the one game of prior weight of the first game back, the weights of the game score, the league's 0.3708, the 60 and 300 minutes and the time constants of 5 and 25
+games. A chart is refused by the code if one of them differs from the code's own.
 
 \end{document}

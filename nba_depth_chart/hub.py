@@ -44,9 +44,11 @@ def games(before: str) -> pd.DataFrame:
 
 
 def roster_rows(before: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(box score rows, official inactive rows) of the games ``games`` returns."""
+    """(box score rows, official inactive rows) of the games ``games`` returns. The box score's numbers are those of
+    ``games.GAME_SCORE``, minutes and plus-minus."""
     span = (f"{FIRST_SEASON - 1}-09-01", before); which = f"GAME_ID in (select GAME_ID from games where {_GAMES})"
-    return (_sql(f"select GAME_ID, TEAM_ID, PERSON_ID, POSITION, COMMENT, MIN from box_players where {which}", span),
+    return (_sql(f"select GAME_ID, TEAM_ID, PERSON_ID, POSITION, COMMENT, MIN, PTS, FGM, FGA, FTM, FTA, OREB, DREB, AST, STL, BLK, PF, TOV, PLUS_MINUS "
+                 f"from box_players where {which}", span),
             _sql(f"select GAME_ID, TEAM_ID, PERSON_ID from game_inactives where {which}", span))
 
 

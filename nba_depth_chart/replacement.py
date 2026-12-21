@@ -8,26 +8,35 @@ takes, and who started the earlier games i missed.
 
 Two more inputs come from the theory in docs/theory. Pairs: two players who stand behind one another on the depth chart
 seldom start together, whoever is missing (``pair_rates``). Contexts: what the team did in its earlier games with the same
-core players available (``like_context``)."""
+core players available (``like_context``).
+
+Two more from the sprint of December 2026: who stands directly behind the missing starters on the depth chart (``edges``), and a
+regular starter's first game back from an absence (``first_game_back``)."""
 from __future__ import annotations
 
 import numpy as np
 
-from nba_depth_chart.games import POSITIONS, T_REG
-from nba_depth_chart.history import FEATURES, NEAR_STEP, PAIR_STATS, nearness
+from nba_depth_chart.games import GAME_SCORE, POSITIONS, T_REG
+from nba_depth_chart.history import (FEATURES, GAME_SCORE_MINUTES, GAME_SCORE_RATE, NEAR_STEP, PAIR_STATS, PLUS_MINUS_MINUTES, TAU_LONG, TAU_SHORT,
+                                     nearness)
 
 _F = {f: k for k, f in enumerate(FEATURES)}; _P = {p: k for k, p in enumerate(PAIR_STATS)}
 # Chance that a given player on the bench takes the place of one who goes out, by steps between their listed positions
 # (guard, guard-forward, forward, forward-center, center); every substitution of 2018-19 to 2023-24.
 LEAGUE_FILL = np.array([0.2234, 0.1592, 0.0864, 0.0367, 0.0238])
 PRIOR_OPENINGS, PRIOR_GAMES = 3.0, 3.0
-VACANCY = ["place_open", "fills_missing", "filled_by_missing", "starts_gained_missing", "starts_gained_returning", "starts_like_context"]
+VACANCY = ["place_open", "fills_missing", "filled_by_missing", "starts_gained_missing", "starts_gained_returning", "starts_like_context", "first_game_back",
+           "behind_missing"]
 PAIR_HISTORY = ["depth_edge_starters", "depth_edge_other", "conflict", "lift"]    # the chart's inputs for two players of a five
 APART_S = 600.0                                 # seconds added to the time a pair could have shared: ten minutes, chosen on 2023-24
 CORE, CONTEXT_FADE, CONTEXT_PRIOR, CONTEXT_FLOOR = 8, 0.98, 1.0, 1e-4
-# The fixed numbers of the replacement, pair and context inputs: saved with a chart's weights, so that a reader need not copy them.
+BACK_GAMES, BACK_PRIOR = 10, 1.0                # a returning starter's start rate: the last ten games before the absence, one game toward zero
+# The fixed numbers of the replacement, pair, context, return and recent-play inputs: saved with a chart's weights, so that a reader
+# need not copy them, and a chart is not used with numbers other than its own.
 CONSTANTS = dict(league_fill=LEAGUE_FILL.tolist(), prior_openings=PRIOR_OPENINGS, prior_games=PRIOR_GAMES, positions=POSITIONS, near_step=NEAR_STEP,
-                 apart_seconds=APART_S, game_seconds=T_REG, core=CORE, context_fade=CONTEXT_FADE, context_prior=CONTEXT_PRIOR, context_floor=CONTEXT_FLOOR)
+                 apart_seconds=APART_S, game_seconds=T_REG, core=CORE, context_fade=CONTEXT_FADE, context_prior=CONTEXT_PRIOR, context_floor=CONTEXT_FLOOR,
+                 back_games=BACK_GAMES, back_prior=BACK_PRIOR, game_score=GAME_SCORE, game_score_rate=GAME_SCORE_RATE, game_score_minutes=GAME_SCORE_MINUTES,
+                 plus_minus_minutes=PLUS_MINUS_MINUTES, play_games=[TAU_SHORT, TAU_LONG])
 
 
 def rates(pairs: np.ndarray, roles: np.ndarray) -> dict[str, np.ndarray]:
@@ -60,12 +69,43 @@ def pair_rates(pairs: np.ndarray, roles: np.ndarray) -> dict[str, np.ndarray]:
     A pair with no history has apart = 1, the league's fill and plays_more = 1/2: depth_edge = LEAGUE_FILL[steps], conflict = twice the
     closeness, lift = 0."""
     s = lambda name: pairs[..., _P[name]]                                                                                    # noqa: E731
-    r = rates(pairs, roles); together, seconds, games = s("together"), s("seconds"), s("compared")
-    apart = 1.0 - together / (seconds + APART_S); edge = apart * r["fill"] * r["plays_more"]
+    r = rates(pairs, roles); together, seconds, games = s("together"), s("seconds"), s("compared"); apart, edge = _apart_edge(pairs, r)
     expected = np.where(games > 0, seconds * seconds.T / np.maximum(T_REG * games, 1e-9), 0.0); lift = np.log((together + APART_S) / (expected + APART_S))
     out = dict(depth_edge=edge + edge.T, conflict=nearness(roles) * (apart + apart.T), lift=0.5 * (lift + lift.T))
     for v in out.values():
         np.fill_diagonal(v, 0.0)
+    return out
+
+
+def _apart_edge(pairs: np.ndarray, r: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """(apart, edge), (m, m) each, as ``pair_rates`` and ``edges`` define them; ``r``: ``rates``."""
+    apart = 1.0 - pairs[..., _P["together"]] / (pairs[..., _P["seconds"]] + APART_S)
+    return apart, apart * r["fill"] * r["plays_more"]
+
+
+def edges(pairs: np.ndarray, roles: np.ndarray) -> np.ndarray:
+    """(m, m) how far j stands behind i on the depth chart, for (i, j): apart_ij * fill_ij * plays_more_ij, as in ``pair_rates`` but
+    in one direction only; zero on the diagonal."""
+    edge = _apart_edge(pairs, rates(pairs, roles))[1]; np.fill_diagonal(edge, 0.0)
+    return edge
+
+
+def first_game_back(past: np.ndarray | None, available: np.ndarray) -> np.ndarray:
+    """(m,) for a player available tonight who was not available for the team's last complete game, but was for an earlier one
+    of this season: the starts in his last (at most) BACK_GAMES available games before the absence, over their number plus
+    BACK_PRIOR. Zero for anyone else (a player new to the team has no games before the absence), and without ``past``
+    (``Row.past``)."""
+    out = np.zeros(len(available))
+    if past is None or not len(past):
+        return out
+    there, began = past[..., 0], past[..., 1]
+    for j in np.flatnonzero(np.asarray(available, dtype=bool) & ~there[-1]):
+        first = len(past) - 1                                                                      # the first game of the absence
+        while first > 0 and not there[first - 1, j]:
+            first -= 1
+        before = np.flatnonzero(there[:first, j])[-BACK_GAMES:]
+        if len(before):
+            out[j] = began[before, j].sum() / (len(before) + BACK_PRIOR)
     return out
 
 
@@ -105,10 +145,14 @@ def vacancy_inputs(feats: np.ndarray, roles: np.ndarray, pairs: np.ndarray, avai
     filled_by_missing       and then: log chance that the missing take j's place
     starts_gained_missing   how much more often j started without the missing (sum over them)
     starts_gained_returning how much more often j started without those who are back: what j may now lose
-    starts_like_context     how much more often j started the earlier games like tonight's (``like_context``); zero without ``past``"""
+    starts_like_context     how much more often j started the earlier games like tonight's (``like_context``); zero without ``past``
+    first_game_back         a starter's first game back (``first_game_back``); zero without ``past``
+    behind_missing          how far j stands behind the missing on the depth chart: the sum over them of ``edges``; whether or not j
+                            started the last game"""
     av = np.asarray(available, dtype=bool); r = rates(pairs, roles); prev = feats[:, _F["prev_started"]] > 0
     missing = prev & ~av; n = missing.sum(); bench = (~prev & (n > 0)).astype(float); w = missing / max(n, 1)
     back = feats[:, _F["returning"]] * feats[:, _F["start_short"]] * av
-    gained = r["starts_gained"].copy(); np.fill_diagonal(gained, 0.0)
+    gained = r["starts_gained"].copy(); np.fill_diagonal(gained, 0.0); edge = _apart_edge(pairs, r)[1]; np.fill_diagonal(edge, 0.0)
     return np.stack([bench, bench * np.log(np.maximum(w @ r["fill"], 1e-6)), bench * np.log(np.maximum(r["fill"] @ w, 1e-6)), missing @ gained, back @ gained,
-                     like_context(feats, np.arange(len(av)) if members is None else members, av, past)], axis=1)
+                     like_context(feats, np.arange(len(av)) if members is None else members, av, past), first_game_back(past, av),
+                     missing.astype(float) @ edge], axis=1)

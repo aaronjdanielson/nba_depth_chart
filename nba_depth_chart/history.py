@@ -15,6 +15,11 @@ Team clock (this team)
     local_games       available games, this season
     started_last2     started both of the team's last two games, this season
 The decayed means are pulled toward the league's running mean with the weight of three games.
+Recent play (every earlier game the box score lists the player as available for, any team, the rotation known or not; time
+constants as above)
+    game_score_short  game score per 36 minutes, 5 games, pulled toward the league's 0.3708 a minute by 60 minutes
+    plus_minus_long   plus-minus per 48 minutes, 25 games, pulled toward zero by 300 minutes
+    plus_minus_short  the same with 5 games
 
 Replacement history, for ordered pairs (i out, j in), fading with every team game and halved at a new season
   by 0.97 a game (half gone after 23 games)
@@ -43,7 +48,9 @@ import pandas as pd
 from nba_depth_chart.games import PERIOD_S, T_REG, Listings
 
 FEATURES = ["start_long", "start_short", "minutes_long", "played_long", "returning", "new_team", "prev_started", "local_rate", "local_games", "started_last2",
-            "minutes_short"]
+            "minutes_short", "game_score_short", "plus_minus_long", "plus_minus_short"]
+GAME_SCORE_RATE = 0.3708                        # the league's game score a minute, 2018-19 to 2023-24
+GAME_SCORE_MINUTES, PLUS_MINUS_MINUTES = 60.0, 300.0
 SLOW, FAST = 0.97, 0.90
 PAIR_FADE = {**dict.fromkeys(["subs", "chances", "together", "seconds", "i_more", "compared", "out_start", "out_games"], SLOW),
              **dict.fromkeys(["fills", "openings", "start_without", "games_without", "start_with", "games_with"], FAST)}
@@ -61,6 +68,8 @@ class Player:
     n: int = 0
     team: int | None = None
     team_game: int | None = None                # number of their last available game on the team's count
+    play_short: np.ndarray = field(default_factory=lambda: np.zeros(3))     # minutes, game score, plus-minus: decayed sums
+    play_long: np.ndarray = field(default_factory=lambda: np.zeros(3))
 
 
 @dataclass
@@ -95,6 +104,7 @@ class Game:
     seconds: np.ndarray                         # (m,) regulation seconds
     complete: bool                              # the rotation is known in every second
     packed: np.ndarray | None = None            # (T_REG, m) on court, packed along time
+    play: np.ndarray | None = None              # (m, 3) minutes, game score, plus-minus; nan for a player the list does not make available
 
     def matrix(self) -> np.ndarray:
         return np.unpackbits(self.packed, axis=0, count=T_REG).astype(bool)
@@ -154,9 +164,11 @@ class History:
         for k, p in enumerate(int(x) for x in members):
             s = self.players.get(p, Player())
             short = (PRIOR_GAMES * prior + s.short) / (PRIOR_GAMES + s.w_short); long = (PRIOR_GAMES * prior + s.long) / (PRIOR_GAMES + s.w_long)
-            n = t.available.get(p, 0) if this else 0
+            n = t.available.get(p, 0) if this else 0; ps, pl = s.play_short, s.play_long
             F[k] = (long[2], short[2], long[0], long[1], s.team == team_id and t.played - s.team_game - 1 >= 1, s.n > 0 and s.team != team_id,
-                    p in t.five, t.starts.get(p, 0) / n if n else 0.0, n, p in last2, short[0])
+                    p in t.five, t.starts.get(p, 0) / n if n else 0.0, n, p in last2, short[0],
+                    36 * (ps[1] + GAME_SCORE_MINUTES * GAME_SCORE_RATE) / (ps[0] + GAME_SCORE_MINUTES), 48 * pl[2] / (pl[0] + PLUS_MINUS_MINUTES),
+                    48 * ps[2] / (ps[0] + PLUS_MINUS_MINUTES))
         ix = t.slots(members); P = t.pairs[np.ix_(ix, ix)]
         if t.pair_season is not None and t.pair_season != season:
             P = P * PAIR_SEASON
@@ -176,10 +188,13 @@ class History:
         t = self.teams.setdefault(g.team_id, Team())
         if t.season != g.season:
             t.season, t.available, t.starts, t.last_two, t.log = g.season, {}, {}, [], np.zeros((0, len(t.index), 2), dtype=bool)
-        for p, av, st, sec in zip(g.members.tolist(), g.available, g.started, g.seconds):
+        play = np.full((len(g.members), 3), np.nan) if g.play is None else g.play
+        for p, av, st, sec, box in zip(g.members.tolist(), g.available, g.started, g.seconds, play):
             if not av:
                 continue
             s = self.players.setdefault(p, Player())
+            if not np.isnan(box[0]):
+                s.play_short = s.play_short * self.d_short + box; s.play_long = s.play_long * self.d_long + box
             if g.complete:
                 y = np.array([sec / 60.0, float(sec > 0), float(st)])
                 s.short = s.short * self.d_short + y; s.w_short = s.w_short * self.d_short + 1.0
@@ -219,9 +234,11 @@ def walk(games, history: History):
 
 
 def load_games(games: pd.DataFrame, roster: pd.DataFrame, stints_of) -> list[Game]:
-    """Both teams' sides of every game. ``stints_of(season)`` returns that season's stints."""
-    from nba_depth_chart.games import complete, court_matrix
-    listed = {k: (g.player_id.to_numpy(), g.available.to_numpy(), g.starter_box.to_numpy()) for k, g in roster.groupby(["game_id", "team_id"], sort=False)}
+    """Both teams' sides of every game. ``roster``: ``games.rosters``; ``stints_of(season)`` returns that season's stints."""
+    from nba_depth_chart.games import PLAY, complete, court_matrix
+    roster = roster.reset_index(drop=True); box_play = roster[PLAY].to_numpy(np.float64)
+    listed = {k: (g.player_id.to_numpy(), g.available.to_numpy(), g.starter_box.to_numpy(), box_play[g.index.to_numpy()])
+              for k, g in roster.groupby(["game_id", "team_id"], sort=False)}
     out = []
     for season, gs in games.groupby("season", sort=True):
         st = stints_of(int(season)); st = st[st.game_id.isin(gs.game_id)]
@@ -229,7 +246,7 @@ def load_games(games: pd.DataFrame, roster: pd.DataFrame, stints_of) -> list[Gam
         paths = {k: (g.start_time.to_numpy(), g.end_time.to_numpy(), g.player_id.to_numpy()) for k, g in st.groupby(["game_id", "team_id"], sort=False)}
         for r in gs.itertuples(index=False):
             for team, opp in sorted(((int(r.home_team_id), int(r.away_team_id)), (int(r.away_team_id), int(r.home_team_id)))):
-                ids, av, box = listed.get((r.game_id, team), (np.zeros(0, np.int64), np.zeros(0, bool), np.zeros(0, bool)))
+                ids, av, box, play = listed.get((r.game_id, team), (np.zeros(0, np.int64), np.zeros(0, bool), np.zeros(0, bool), np.zeros((0, len(PLAY)))))
                 X = on = None; ok = False
                 if (r.game_id, team) in paths:
                     X, on = court_matrix(*paths[(r.game_id, team)]); ok = complete(X, int(periods[r.game_id])) and len(ids) > 0
@@ -240,8 +257,9 @@ def load_games(games: pd.DataFrame, roster: pd.DataFrame, stints_of) -> list[Gam
                 M = np.zeros((T_REG, len(members)), dtype=bool) if ok else None; pos = {p: k for k, p in enumerate(members.tolist())}
                 if ok:
                     M[:, [pos[p] for p in on.tolist()]] = X
-                starters = set(on[X[0]].tolist()) if ok else set(ids[box].tolist())
+                starters = set(on[X[0]].tolist()) if ok else set(ids[box].tolist()); line = {p: k for k, p in enumerate(ids.tolist())}
                 out.append(Game(r.game_id, team, opp, int(season), r.game_date, members, np.array([p in av_ids for p in members.tolist()]),
                                 np.array([p in starters for p in members.tolist()]), M.sum(0) if ok else np.zeros(len(members)), ok,
-                                np.packbits(M, axis=0) if ok else None))
+                                np.packbits(M, axis=0) if ok else None,
+                                np.array([play[line[p]] if p in line else np.full(len(PLAY), np.nan) for p in members.tolist()]).reshape(len(members), len(PLAY))))
     return out

@@ -535,9 +535,21 @@ searched. The form was fixed on 2023--24 before 2024--25 was scored. The ideas c
 \item A term for the composition of the whole five (Equation~\eqref{eq:composition}).
 \item Openings counted as substitutions into the places of the missing (Section~\ref{sec:health}).
 \item Chains: a missing starter's place taken by a player whose own place is taken by a third. Neither the edges nor the lift see them.
-\item The direction of the edge. The law uses $\Pr(i\succ j)+\Pr(j\succ i)$; which of the two is larger could also say who takes a missing starter's place, beside the fill rate.
 \item The constants of the start rate in like contexts: the size of the core, the weight per difference, the fade and the prior weight.
+\item A team's own habit when a starter is missing. Some coaches start a player who seldom plays, to keep the second unit together, the more so when
+the starter will be out only briefly. The length of the absence does not show it. In 2018--19 to 2022--23 the first reserve took a single missing
+starter's place as often when the absence lasted one game as when it lasted longer: 35.7\% of 788 and 35.3\% of 930. Teams differ, though. Take the
+chart of 20 December fitted to 2018--19 to 2022--23. Over the 180 team-seasons to 2023--24, the squared gaps between the first reserve's share and
+the chart's are 1.27 times their expected size. A team's earlier choices in the season also predict its later ones beyond the chart (slope $+0.15$,
+90\% interval $+0.04$ to $+0.26$). An input learned from the team's earlier vacancies of the season would test it.
 \end{itemize}
+
+\Needspace{5\baselineskip}
+\textbf{Tried since.} The direction of the edge, on 20 December 2026. The law uses $\Pr(i\succ j)+\Pr(j\succ i)$. The one-way edge
+$\mathrm{apart}_{ij}\,\mathrm{fill}_{ij}\,\mathrm{plays\_more}_{ij}$, summed over the missing starters (\code{behind_missing}), asks instead who stands
+behind them. On 2023--24 it lowered the loss by 0.0029 alone (90\% interval 0.0014 to 0.0046). Beside recent play and a starter's first game back it
+lowered it by 0.0025. With those two it forms the chart \code{2026-12-20_recent_play}, fitted beside the chart in service. \code{docs/method.md} gives
+the steps, and the specification the definitions.
 
 \section{Sources}
 \label{sec:sources}

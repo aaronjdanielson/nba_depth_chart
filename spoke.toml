@@ -22,7 +22,8 @@ columns = ["GAME_ID", "GAME_DATE", "HOME_TEAM_ID", "AWAY_TEAM_ID"]
 [[reads]]
 db = "nba"
 table = "box_players"
-columns = ["GAME_ID", "TEAM_ID", "PERSON_ID", "POSITION", "COMMENT", "MIN"]
+columns = ["GAME_ID", "TEAM_ID", "PERSON_ID", "POSITION", "COMMENT", "MIN", "PTS", "FGM", "FGA", "FTM", "FTA", "OREB", "DREB", "AST", "STL", "BLK", "PF",
+           "TOV", "PLUS_MINUS"]
 
 [[reads]]
 db = "nba"

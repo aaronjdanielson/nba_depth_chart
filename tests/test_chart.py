@@ -8,12 +8,17 @@ import pytest
 
 from nba_depth_chart import chart as C
 from nba_depth_chart.games import T_REG, Listings, complete, court_matrix, rosters
-from nba_depth_chart.history import FEATURES, PAIR_STATS, SLOW, FAST, Game, History, game_pairs, nearness, walk
-from nba_depth_chart.replacement import (APART_S, CONSTANTS, CONTEXT_FADE, CONTEXT_FLOOR, CONTEXT_PRIOR, CORE, LEAGUE_FILL, PAIR_HISTORY, PRIOR_OPENINGS, VACANCY,
-                                         like_context, pair_inputs, pair_rates, rates, vacancy_inputs)
+from nba_depth_chart.history import (FEATURES, GAME_SCORE_MINUTES, GAME_SCORE_RATE, PAIR_STATS, PLUS_MINUS_MINUTES, SLOW, FAST, TAU_LONG, TAU_SHORT, Game, History,
+                                     game_pairs, nearness, walk)
+from nba_depth_chart.replacement import (APART_S, BACK_GAMES, CONSTANTS, CONTEXT_FADE, CONTEXT_FLOOR, CONTEXT_PRIOR, CORE, LEAGUE_FILL, PAIR_HISTORY, PRIOR_OPENINGS,
+                                         VACANCY, edges, first_game_back, like_context, pair_inputs, pair_rates, rates, vacancy_inputs)
 from nba_depth_chart.tables import check, current_tables, history_table, next_rows, pairs_table
 
 F = {f: k for k, f in enumerate(FEATURES)}; P = {p: k for k, p in enumerate(PAIR_STATS)}; POS = ["G", "G", "F", "F", "C", "G", "F", "C", "G-F", "F-C"]
+PLAYED = ["game_score_short", "plus_minus_long", "plus_minus_short"]           # the features of recent play
+# the constants of the chart of 20 December 2026, the first to save them
+CONSTANTS_20 = ["league_fill", "prior_openings", "prior_games", "positions", "near_step", "apart_seconds", "game_seconds", "core", "context_fade", "context_prior",
+                "context_floor"]
 
 
 def listings(teams=(1, 2)):
@@ -22,12 +27,13 @@ def listings(teams=(1, 2)):
 
 
 def game(n, team, opp, date, rng, out=(), start=None):
-    """Ten players, five start, one random swap a minute."""
+    """Ten players, five start, one random swap a minute; minutes, game score and plus-minus of the box score, at random."""
     ids = 100 * team + np.arange(10); av = ~np.isin(np.arange(10), out); on = list(start if start is not None else np.flatnonzero(av)[:5]); X = np.zeros((T_REG, 10), bool); started = np.isin(np.arange(10), on)
     for m in range(48):
         X[60 * m:60 * (m + 1), on] = True
         bench = [k for k in np.flatnonzero(av) if k not in on]; on[rng.integers(5)] = int(rng.choice(bench))
-    return Game(f"00224{n:05d}", team, opp, 2025, pd.Timestamp(date), ids, av, started, X.sum(0), True, np.packbits(X, axis=0))
+    box = np.random.default_rng(1000 * team + n).normal(size=(10, 3)) * [0, 6, 8] + np.c_[X.sum(0) / 60, 0.37 * X.sum(0) / 60, np.zeros(10)]; box[~av] = np.nan
+    return Game(f"00224{n:05d}", team, opp, 2025, pd.Timestamp(date), ids, av, started, X.sum(0), True, np.packbits(X, axis=0), box)
 
 
 def season(rng, n=8):
@@ -47,10 +53,16 @@ def some_chart(rng):
     return C.Chart(rng.normal(size=len(C.PRIORITY)), rng.normal(size=len(VACANCY)), rng.normal(size=3), rng.normal(size=len(C.PAIR)), np.array([.4, .3, 0.]))
 
 
-def earlier(chart, path):
-    """The chart as one fitted before the inputs of December 2026 would have stored it."""
-    chart.save(path); d = json.loads(path.read_text()); del d["constants"]
-    d["vacancy"] = dict(list(d["vacancy"].items())[:5]); d["pair"] = dict(list(d["pair"].items())[:3]); path.write_text(json.dumps(d))
+def earlier(chart, path, priority=11, vacancy=5, pair=3, constants=None):
+    """The chart as one fitted before later inputs would have stored it: by default the first chart of this spoke (19 December
+    2026), which saved no constants."""
+    chart.save(path); d = json.loads(path.read_text())
+    d["constants"] = {k: d["constants"][k] for k in constants or []}
+    if constants is None:
+        del d["constants"]
+    for part, n in (("priority", priority), ("vacancy", vacancy), ("pair", pair)):
+        d[part] = dict(list(d[part].items())[:n])
+    path.write_text(json.dumps(d))
     return C.Chart.load(path)
 
 
@@ -187,23 +199,91 @@ def test_save_and_load(tmp_path, rows):
     text = (tmp_path / "chart.json").read_text(); assert json.loads(text)["constants"] == CONSTANTS and list(json.loads(text)["pair"]) == C.PAIR
     for old, new in (("place_open", "other"), ('"core": 8', '"core": 9'), ('"lift"', '"same_position_2"')):
         (tmp_path / "chart.json").write_text(text.replace(old, new)); pytest.raises(ValueError, C.Chart.load, tmp_path / "chart.json")
-    for part, cut in (("priority", slice(0, -1)), ("opponent", slice(0, -1)), ("pair", slice(0, 2)), ("vacancy", slice(1, None)), ("pair", slice(1, None))):   # not a leading part
+    for part, cut in (("priority", slice(0, 10)), ("priority", slice(1, None)), ("opponent", slice(0, -1)), ("pair", slice(0, 2)), ("vacancy", slice(1, None)),
+                      ("pair", slice(1, None))):                                                   # not a leading part, or shorter than any chart's
         d = json.loads(text); d[part] = dict(list(d[part].items())[cut]); (tmp_path / "chart.json").write_text(json.dumps(d)); pytest.raises(ValueError, C.Chart.load, tmp_path / "chart.json")
 
 
 def test_an_earlier_chart_gives_the_law_and_the_tables_it_gave(tmp_path):
     h = History(listings()); rows = list(walk(season(np.random.default_rng(0)), h)); new = some_chart(np.random.default_rng(6)); old = earlier(new, tmp_path / "chart.json")
-    assert len(old.vacancy) == 5 and len(old.pair) == 3 and not old.pair_history and new.pair_history
-    np.testing.assert_array_equal(old.vacancy, new.vacancy[:5]); np.testing.assert_array_equal(old.pair, new.pair[:3])
-    same = C.Chart(new.priority, np.r_[new.vacancy[:5], 0.0], new.opponent, np.r_[new.pair[:3], np.zeros(4)], new.opponent_mean)   # the new inputs at zero
+    assert len(old.priority) == 11 and len(old.vacancy) == 5 and len(old.pair) == 3 and not old.pair_history and new.pair_history and old.features == FEATURES[:11]
+    np.testing.assert_array_equal(old.priority, new.priority[:11]); np.testing.assert_array_equal(old.vacancy, new.vacancy[:5]); np.testing.assert_array_equal(old.pair, new.pair[:3])
+    same = C.Chart(np.r_[new.priority[:11], np.zeros(3)], np.r_[new.vacancy[:5], np.zeros(3)], new.opponent, np.r_[new.pair[:3], np.zeros(4)], new.opponent_mean)   # the new inputs at zero
     a, b, c = history_table(old, rows), history_table(same, rows), history_table(new, rows)
-    np.testing.assert_allclose(a.p_start, b.p_start, rtol=1e-12); assert np.abs(a.p_start - c.p_start).max() > 1e-3
-    assert "starts_like_context" not in a and list(b.columns) == list(c.columns) == [*a.columns[:-1], "starts_like_context", "p_start"]
+    np.testing.assert_allclose(a.p_start, b.p_start, rtol=1e-12); np.testing.assert_allclose(a.priority, b.priority, rtol=1e-12); assert np.abs(a.p_start - c.p_start).max() > 1e-3
+    k = list(a.columns).index("position")
+    assert list(b.columns) == list(c.columns) == [*a.columns[:k], *PLAYED, *a.columns[k:-1], "starts_like_context", "first_game_back", "behind_missing", "p_start"]
     nxt = next_rows(h, rows); (cur, rep), (cur2, rep2) = current_tables(old, nxt), current_tables(same, nxt); added = ["depth_edge", "conflict", "lift"]
     np.testing.assert_allclose(cur.p_start_all_available, cur2.p_start_all_available, rtol=1e-12); np.testing.assert_allclose(rep.p_start_in_without_out, rep2.p_start_in_without_out, rtol=1e-12)
-    assert list(cur.columns) == list(cur2.columns) and not set(added) & set(rep.columns) and list(rep2.columns) == [*rep.columns[:10], *added, *rep.columns[10:]]
+    k = list(cur.columns).index("position"); assert list(cur2.columns) == [*cur.columns[:k], *PLAYED, *cur.columns[k:]]
+    assert not set(added) & set(rep.columns) and list(rep2.columns) == [*rep.columns[:10], *added, *rep.columns[10:]]
     ops = C.openings(rows); np.testing.assert_allclose(C.score(old, ops)["loss"], C.score(same, ops)["loss"], rtol=1e-12)
-    old.save(tmp_path / "again.json"); assert list(json.loads((tmp_path / "again.json").read_text())["vacancy"]) == VACANCY[:5]
+    old.save(tmp_path / "again.json"); d = json.loads((tmp_path / "again.json").read_text()); assert list(d["vacancy"]) == VACANCY[:5] and list(d["priority"]) == C.CLOCK
+
+
+def test_the_chart_of_20_december_gives_the_law_and_the_tables_it_gave(tmp_path):
+    """Fitted before recent play, a starter's first game back and who stands behind the missing: the chart in service until those."""
+    h = History(listings()); rows = list(walk(season(np.random.default_rng(0)), h)); new = some_chart(np.random.default_rng(7))
+    old = earlier(new, tmp_path / "chart.json", vacancy=6, pair=7, constants=CONSTANTS_20)
+    assert len(old.priority) == 11 and len(old.vacancy) == 6 and old.pair_history and old.features == FEATURES[:11] and new.features == FEATURES
+    same = C.Chart(np.r_[new.priority[:11], np.zeros(3)], np.r_[new.vacancy[:6], np.zeros(2)], new.opponent, new.pair, new.opponent_mean)
+    a, b, c = (history_table(x, rows) for x in (old, same, new))
+    np.testing.assert_allclose(a.p_start, b.p_start, rtol=1e-12); assert np.abs(a.p_start - c.p_start).max() > 1e-3
+    assert not {*PLAYED, "first_game_back", "behind_missing"} & set(a.columns) and set(b.columns) - set(a.columns) == {*PLAYED, "first_game_back", "behind_missing"}
+    for x in (b, c):                                                                               # the new inputs are not idle in these games
+        assert x.first_game_back.max() > 0 and x.behind_missing.max() > 0 and x.game_score_short.std() > 0.1
+    nxt = next_rows(h, rows); (cur, rep), (cur2, rep2) = current_tables(old, nxt), current_tables(same, nxt)
+    np.testing.assert_allclose(cur.p_start, cur2.p_start, rtol=1e-12); np.testing.assert_allclose(cur.p_start_all_available, cur2.p_start_all_available, rtol=1e-12)
+    np.testing.assert_allclose(rep.p_start_in_without_out, rep2.p_start_in_without_out, rtol=1e-12); assert list(rep.columns) == list(rep2.columns)
+    ops = C.openings(rows); np.testing.assert_allclose(C.score(old, ops)["loss"], C.score(same, ops)["loss"], rtol=1e-12)
+    old.save(tmp_path / "again.json"); d = json.loads((tmp_path / "again.json").read_text())
+    assert list(d["priority"]) == C.CLOCK and list(d["vacancy"]) == VACANCY[:6] and list(d["pair"]) == C.PAIR
+
+
+def test_recent_play_against_a_plain_loop():
+    """Every earlier date's games the box score lists the player as available for, for any team, the rotation known or not."""
+    games = season(np.random.default_rng(0)); games[4].complete = False                            # the rotation of one game is not known
+    games[7].play[2] = np.nan                                                                       # on court, but not on the list
+    moved = game(20, 2, 1, "2024-11-20", np.random.default_rng(4)); moved.members = moved.members.copy(); moved.members[9] = 105   # a player of team 1 now plays for team 2
+    games.append(moved); h = History(listings()); rows = list(walk(games, h)); seen = 0
+    for r in rows:
+        for k, p in enumerate(r.members.tolist()):
+            s, l = np.zeros(3), np.zeros(3)                                                        # noqa: E741
+            for g in sorted((g for g in games if g.date < r.date and p in g.members.tolist()), key=lambda g: g.date):
+                x = g.play[g.members.tolist().index(p)]
+                if g.available[g.members.tolist().index(p)] and not np.isnan(x[0]):
+                    s, l = s * np.exp(-1 / TAU_SHORT) + x, l * np.exp(-1 / TAU_LONG) + x           # noqa: E741
+            want = [36 * (s[1] + GAME_SCORE_MINUTES * GAME_SCORE_RATE) / (s[0] + GAME_SCORE_MINUTES), 48 * l[2] / (l[0] + PLUS_MINUS_MINUTES), 48 * s[2] / (s[0] + PLUS_MINUS_MINUTES)]
+            np.testing.assert_allclose(r.feats[k, [F[f] for f in PLAYED]], want, rtol=1e-12, atol=1e-12); seen += s[0] > 0
+    assert seen > 100 and rows[0].feats[0, F["game_score_short"]] == pytest.approx(36 * GAME_SCORE_RATE) and rows[-1].feats[9, F["new_team"]] == 1
+    np.testing.assert_allclose(C.priority_inputs(rows[-1].feats)[:, -3:], rows[-1].feats[:, -3:] / 10)
+
+
+def test_first_game_back_by_hand():
+    past = np.zeros((14, 6, 2), bool)
+    past[:12, 0, 0] = True; past[[0, 3, 5, 7, 8, 9, 11], 0, 1] = True                             # out for the last two: 6 starts in his last ten games
+    past[:13, 1, 0] = True; past[:13, 1, 1] = True                                                 # out for the last: started all thirteen before
+    past[:, 2, 0] = True; past[5, 2, 0] = False; past[:, 2, 1] = True                              # missed an earlier game only
+    past[[2, 3], 4, 0] = True; past[[2, 3], 4, 1] = True; past[[4, 5, 6, 7, 8, 9, 10, 11], 4, 0] = False   # two games, then out since
+    av = np.ones(6, bool); av[5] = False                                                           # player 3 is new; player 5 is out tonight as well
+    past[:13, 5, 0] = True
+    np.testing.assert_allclose(first_game_back(past, av), [6 / 11, 10 / 11, 0, 0, 2 / 3, 0]); assert BACK_GAMES == 10
+    assert (first_game_back(None, av) == 0).all() and (first_game_back(past[:0], av) == 0).all()
+    f = np.zeros((6, len(FEATURES))); roles = np.tile(np.eye(6)[2], (6, 1)); pairs = np.zeros((6, 6, len(PAIR_STATS)))
+    np.testing.assert_allclose(vacancy_inputs(f, roles, pairs, av, np.arange(6), past)[:, VACANCY.index("first_game_back")], first_game_back(past, av))
+    assert (vacancy_inputs(f, roles, pairs, av)[:, VACANCY.index("first_game_back")] == 0).all()
+
+
+def test_behind_the_missing_by_hand(rows):
+    r = [r for r in rows if r.team_id == 1][3]; k = rates(r.pairs, r.roles); s = lambda n, i, j: r.pairs[i, j, P[n]]   # noqa: E731   player 0, a starter, is out
+    E = edges(r.pairs, r.roles); np.testing.assert_allclose(E + E.T, pair_rates(r.pairs, r.roles)["depth_edge"], atol=1e-15)
+    for gone in ([0], [0, 2]):
+        av = r.available.copy(); av[gone] = False; want = np.zeros(10)
+        for j in range(10):
+            want[j] = sum((1 - s("together", i, j) / (s("seconds", i, j) + APART_S)) * k["fill"][i, j] * k["plays_more"][i, j] for i in gone if i != j)
+        got = vacancy_inputs(r.feats, r.roles, r.pairs, av, r.members, r.past)[:, VACANCY.index("behind_missing")]
+        np.testing.assert_allclose(got, want, rtol=1e-12); assert (got[5:] > 0).all()
+    assert (vacancy_inputs(r.feats, r.roles, r.pairs, np.ones(10, bool))[:, VACANCY.index("behind_missing")] == 0).all()   # nobody missing
 
 
 def test_tables():
@@ -236,8 +316,12 @@ def test_stored_inputs_reproduce_the_stored_chances():
 
 
 def test_rosters_and_court():
-    box = pd.DataFrame(dict(GAME_ID="g", TEAM_ID=1, PERSON_ID=[1, 2, 3, 4], POSITION=["G", "", "", ""], COMMENT=["", "DNP - Coach's Decision", "DND - Injury", ""], MIN=[30., 0, 0, 12.]))
+    box = pd.DataFrame(dict(GAME_ID="g", TEAM_ID=1, PERSON_ID=[1, 2, 3, 4], POSITION=["G", "", "", ""], COMMENT=["", "DNP - Coach's Decision", "DND - Injury", ""], MIN=[30., None, 0, 12.],
+                            PTS=[20, 0, 0, 4], FGM=[8, 0, 0, 2], FGA=[15, 0, 0, 3], FTM=[4, 0, 0, 0], FTA=[5, 0, 0, 0], OREB=[1, 0, 0, 1], DREB=[5, 0, 0, 2], AST=[6, 0, 0, 0],
+                            STL=[2, 0, 0, 0], BLK=[0, 0, 0, 1], PF=[3, 0, 0, 1], TOV=[2, 0, 0, 0], PLUS_MINUS=[7., None, None, -3.]))
     r = rosters(box, pd.DataFrame(dict(GAME_ID="g", TEAM_ID=1, PERSON_ID=[4, 5]))).set_index("player_id")
     assert r.available.to_dict() == {1: True, 2: True, 3: False, 4: False, 5: False} and r.starter_box.sum() == 1
+    assert r.loc[1, ["minutes", "game_score", "plus_minus"]].tolist() == pytest.approx([30, 17.5, 7]) and r.loc[2, ["minutes", "game_score", "plus_minus"]].tolist() == [0, 0, 0]
+    assert r.loc[[3, 4, 5], ["minutes", "game_score", "plus_minus"]].isna().all().all()                # not available: no line, whatever the box score says
     X, p = court_matrix(np.array([0, 0, 100.]), np.array([100.5, 2880, 2880.]), np.array([7, 8, 9])); assert p.tolist() == [7, 8, 9] and X.sum(0).tolist() == [101, 2880, 2780] and not complete(X, 4)
 
