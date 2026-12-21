@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The one entry point the hub runs nightly: bring the depth chart up to every game played before today.
 
-Writes one version directory (history, current, replacements, the weights, provenance.json) into this spoke's handoff folder
-and last_run.json beside them. Does nothing when neither the inputs, the weights nor the code have changed. Exits 1 on failure."""
+Writes one version directory (history, current, replacements, the weights, provenance.json; and history_pairs when the chart
+in service weighs a pair's own history) into this spoke's handoff folder and last_run.json beside them. Does nothing when neither the inputs, the weights nor the code have changed. Exits 1 on failure."""
 import hashlib
 import json
 import shutil
@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nba_depth_chart import provenance  # noqa: E402
 from nba_depth_chart.build import Inputs, in_service, version_dir  # noqa: E402
 from nba_depth_chart.hub import OUT  # noqa: E402
-from nba_depth_chart.tables import check, current_tables, history_table, next_rows  # noqa: E402
+from nba_depth_chart.tables import check, current_tables, history_table, next_rows, pairs_table  # noqa: E402
 
 
 def build() -> tuple[str, bool]:
@@ -26,7 +26,10 @@ def build() -> tuple[str, bool]:
     version = f"{inputs.games.game_date.max():%Y-%m-%d}_{key}"; to = OUT / version
     if (to / provenance.FILE).exists():
         return version, False
-    rows, history = inputs.walk(); tables = {"history": history_table(chart, rows)}; tables["current"], tables["replacements"] = current_tables(chart, next_rows(history, rows)); check(tables)
+    rows, history = inputs.walk(); tables = {"history": history_table(chart, rows)}; tables["current"], tables["replacements"] = current_tables(chart, next_rows(history, rows))
+    if chart.pair_history:
+        tables["history_pairs"] = pairs_table(rows)
+    check(tables)
     tmp = OUT / f".{version}.partial"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
     for n, d in tables.items():
         d.to_parquet(tmp / f"{n}.parquet", index=False)

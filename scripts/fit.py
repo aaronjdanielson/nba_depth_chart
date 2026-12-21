@@ -2,8 +2,8 @@
 """Fit the chart and store it as a new version: python scripts/fit.py <version> [--plain]
 
 Fitted to every season to 2023-24 and scored on 2024-25, in two halves: before 1 February (used to choose) and after. Later
-seasons are not read. --plain leaves out recent minutes and the replacement history: the chart of the rotation model of
-December 2026. A version is never overwritten; scripts/promote.py puts one in service."""
+seasons are not read. --plain leaves out recent minutes, the replacement history, the earlier games like tonight's and the
+pair's own history: the chart of the rotation model of December 2026. A version is never overwritten; scripts/promote.py puts one in service."""
 import argparse
 import sys
 from pathlib import Path
@@ -31,7 +31,7 @@ def main() -> int:
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0]); a.add_argument("version"); a.add_argument("--plain", action="store_true"); a = a.parse_args(); to = version_dir(a.version)
     if to.exists():
         print(f"{to} exists; a version is never overwritten"); return 1
-    inputs = Inputs.read(BEFORE); rows, _ = inputs.walk(); ops = C.openings(rows); plain = dict(vacancy=[], priority=[p for p in C.PRIORITY if p != "minutes_short_48"]) if a.plain else {}
+    inputs = Inputs.read(BEFORE); rows, _ = inputs.walk(); ops = C.openings(rows); plain = dict(vacancy=[], pair=[], priority=[p for p in C.PRIORITY if p != "minutes_short_48"]) if a.plain else {}
     chart = C.fit([o for o in ops if o.season <= LAST_FIT], **plain); sc = scores(chart, [o for o in ops if o.season == SCORED])
     if not chart.report["converged"]:
         print("the fit did not converge"); return 1

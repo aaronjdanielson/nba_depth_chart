@@ -1,0 +1,572 @@
+% Standalone source. Compile twice with pdfLaTeX, or run latexmk -pdf depth_chart_theory.tex.
+% No external figures, bibliography, font files, or shell escape are required.
+% Build it in a scratch directory and copy only the PDF back, as for docs/depth_chart.tex.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage[margin=0.86in,top=0.78in,bottom=0.80in,headheight=15pt,headsep=16pt]{geometry}
+\usepackage{microtype,amsmath,booktabs,tabularx,array,xcolor}
+\usepackage{enumitem,needspace,fancyhdr,titlesec,xurl}
+\usepackage[colorlinks=true,linkcolor=navy,urlcolor=teal,citecolor=navy]{hyperref}
+\definecolor{navy}{HTML}{213B50}
+\definecolor{teal}{HTML}{166E75}
+\definecolor{muted}{HTML}{52616D}
+\definecolor{rulegray}{HTML}{D3DBDF}
+\hypersetup{pdftitle={NBA Depth Charts: Theory},
+ pdfsubject={What a depth chart is, what the record identifies, and where the law of the starting five comes from},
+ pdfauthor={Portal Pivot}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.48em}
+\setlength{\emergencystretch}{2em}
+\linespread{1.035}
+\widowpenalty=10000
+\clubpenalty=10000
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+\titleformat{\section}{\large\bfseries\sffamily\color{navy}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\normalsize\bfseries\sffamily\color{navy}}{\thesubsection}{0.65em}{}
+\titlespacing*{\section}{0pt}{2.0ex plus 0.5ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.4ex plus 0.4ex}{0.45ex}
+\setlist{leftmargin=1.5em,itemsep=2pt,topsep=3pt,parsep=0pt}
+\renewcommand{\arraystretch}{1.16}
+\setlength{\tabcolsep}{6pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\ind}{\mathbf{1}}
+\newcommand{\Out}{\mathrm{Out}}
+\newcommand{\Inn}{\mathrm{In}}
+\newcommand{\fillr}{\mathrm{fill}}
+\newcommand{\smin}{\operatorname{smin}_\beta}
+\newcommand{\smax}{\operatorname{smax}_\beta}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\src}[1]{\textsf{\small[#1]}}
+\newcommand{\smallnote}[1]{\par{\footnotesize\color{muted}#1\par}}
+\newenvironment{keypoint}{\par\medskip\begingroup\color{navy}\hrule\smallskip\noindent}{\par\smallskip\hrule\endgroup\medskip}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
+\fancyhead[R]{\small\sffamily\color{muted}Theory}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Portal Pivot \enspace / \enspace 20 December 2026}
+\fancyfoot[R]{\small\sffamily\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\footrulewidth}{0pt}
+
+\begin{document}
+\thispagestyle{plain}
+{\LARGE\sffamily\bfseries\color{navy}NBA Depth Charts: Theory}\par
+\vspace{0.04in}
+{\large\color{muted}What a depth chart is, and what the record can say about it}\par
+\smallskip
+{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 20 December 2026}
+
+\begin{keypoint}
+A depth chart is not a ranking. The theory describes a roster by three things:
+\begin{itemize}
+\item \textbf{propensity} $\theta_i$: how strongly player $i$ is preferred on the court;
+\item \textbf{replacement} $\gamma_{j\to i}$: how readily $j$ takes the place of $i$, a directed quantity;
+\item \textbf{complementarity} $\kappa_{ij}$: how well $i$ and $j$ go together on the court.
+\end{itemize}
+Starts, minutes, substitutions and time on court together are different views of these three.
+\end{keypoint}
+
+The specification, \code{docs/depth_chart.pdf}, says what the model computes. This document gives the theory behind it: what a depth chart is, what the
+record can and cannot identify, and how the law of the starting five follows. The theory was written before the spoke, in the documents listed in
+Section~\ref{sec:sources}, and is restated here in one notation. A letter in brackets, such as \src{P}, names the source of a statement. Where an
+estimator is this spoke's and not a source's, the text says so. Section~\ref{sec:model} sets the theory against the chart in service.
+Section~\ref{sec:open} tests the inputs the theory suggests, records that five weights from them entered the chart on 20 December 2026, and lists what
+has not been tried.
+
+\section{The setting}
+\label{sec:setting}
+Let $R$ be a team's roster. Before a game the \emph{health context} is $h\in\{0,1\}^{R}$, with $h_i=1$ if player $i$ is not injured, and
+$A=\{i:h_i=1\}$ is the available set. A healthy player may still be left out by choice: that choice is evidence about the order.
+
+During the game, $C_t\subseteq A$ with $|C_t|=5$ is the five on the court, $B_t=A\setminus C_t$ the bench, $O_t$ the opponent's five, and $x_t$ everything
+else (score, period, fouls, how long each player has been on). A \emph{substitution event} is a pair of sets
+\begin{equation}
+ (\Out_t,\Inn_t),\qquad \Out_t\subseteq C_t,\quad \Inn_t\subseteq B_t,\quad |\Out_t|=|\Inn_t|=k,
+\end{equation}
+after which the five is $C_t^{+}=(C_t\setminus\Out_t)\cup\Inn_t$. The record shows the two sets. \textbf{It does not show which entrant took which
+leaver's place}: when several players change at once, the matching is latent \src{P}.
+
+The starting five is $S=C_0$. With $Y_i(t)=\ind\{i\in C_t\}$, a player's minutes and two players' shared minutes are
+\begin{equation}\label{eq:minutes}
+ m_i=\int_0^{T}Y_i(t)\,dt,\qquad m_{ij}=\int_0^{T}Y_i(t)\,Y_j(t)\,dt .
+\end{equation}
+
+\section{What a depth chart is}
+\label{sec:what}
+\subsection{The evidence}
+A depth chart is a set of preferences that a team reveals over a season. Player $i$ is ahead of player $j$ if, with both available and all else
+equal, the team would sooner play $i$. Five kinds of record reveal this \src{P}:
+\begin{itemize}
+\item \textbf{Starts}: who is in the five, for a given set of available players.
+\item \textbf{Substitutions}: if $j$ comes in when $i$ goes out, the two compete for one role. This is the most direct evidence.
+\item \textbf{Time together}: players who share the court are not competing for the same minutes.
+\item \textbf{Minutes}: who plays more, across different sets of available players.
+\item \textbf{Who is left out}: if $j$ sits whenever $i$ is available, they compete.
+\end{itemize}
+
+\subsection{Three objects, not one order}
+A ranking by expected minutes cannot say whether two players compete or coexist. A point guard and a centre may seldom be on the court together, and
+neither is the other's substitute. So the chart is defined as \src{L}
+\begin{equation}
+ \mathcal{D}=(\theta,\Gamma,\kappa),\qquad \theta=(\theta_i)_{i\in R},\quad \Gamma=(\gamma_{j\to i})_{i\neq j},\quad \kappa:R\times R\to\mathbb{R}.
+\end{equation}
+\begin{itemize}
+\item $\theta_i$ is a strength that holds across roles: how often $i$ is on the court, not which place $i$ fills.
+\item $\gamma_{j\to i}$ is the intensity with which $j$ replaces $i$ when $i$ leaves and $j$ can enter. It is directed: $\gamma_{j\to i}$ large with
+$\gamma_{i\to j}$ small is a starter and the reserve behind him.
+\item $\kappa_{ij}$ is the part of two players' time together that their separate minutes do not explain.
+\end{itemize}
+An example: $A$ and $B$ replace one another often; $C$ plays many minutes and replaces neither. Then $A$ and $B$ share one role and $C$ complements both.
+No ranking of the three says this.
+
+\subsection{Depth is derived}
+``Above'' is a summary of the process, not its primitive \src{L}. Two summaries carry it: the chance that $j$ comes in for $i$, and the chance that $i$
+is on while $j$ sits,
+\begin{equation}\label{eq:rho}
+ \rho_{j\to i}(x,h)=\Pr\bigl(j\in\Inn_t \mid i\in\Out_t,\,x,\,h\bigr),\qquad
+ \delta_{ij}(x,h)=\Pr\bigl(i\in C_t,\ j\notin C_t \mid x,\,h\bigr).
+\end{equation}
+Player $i$ is above $j$ to the extent that both are large. As a graph on the roster with an edge $E_{ij}=1$ when $i\succ j$, the expected graph has
+the entries \src{P}
+\begin{equation}\label{eq:edge}
+ \Pr(i\succ j)=\Pr(j\text{ competes with }i)\cdot\Pr(m_i>m_j)=\omega_{ji}\,\sigma(\theta_i-\theta_j),
+\end{equation}
+with $\sigma$ the logistic function. The competition strength can be $\omega_{ji}=\sigma(\alpha_{ji})$ for a real affinity $\alpha_{ji}$, or the
+share $\omega_{ji}=e^{\alpha_{ji}}/\sum_{k\neq i}e^{\alpha_{ki}}$. The second divides $i$'s place among those who could take it, so that
+$\sum_{j}\omega_{ji}=1$.
+
+A version that can be computed from counts replaces the two factors by three \src{P}:
+\begin{equation}\label{eq:three}
+ \boxed{\;\Pr(i\succ j)=\Pr(j\text{ does not play with }i)\cdot\Pr(j\text{ comes in for }i)\cdot\Pr(m_i>m_j)\;}
+\end{equation}
+Over the games $G_{ij}$ in which both were active, with $m^{g}_{ji}$ the minutes of $j$ while $i$ was on the court:
+\begin{equation}\label{eq:threeest}
+ 1-\frac{\sum_{g}m^{g}_{ji}}{\sum_{g}m^{g}_{j}},\qquad
+ \frac{\sum_{g}\sum_{t}\ind\{j\in\Inn_t,\ i\in\Out_t\}}{\sum_{g}\sum_{t}\ind\{i\in\Out_t\}},\qquad
+ \frac{\sum_{g}\ind\{m^{g}_{i}>m^{g}_{j}\}}{|G_{ij}|}.
+\end{equation}
+The product is large only when all three are. The table reads the cases \src{P}.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.17\linewidth}L{0.17\linewidth}L{0.17\linewidth}lY@{}}
+\toprule
+Pair $(i,j)$ & Share the court & $j$ comes in for $i$ & Edge & Reading \\
+\midrule
+Starter, starter & yes & no & low & They coexist. \\
+Starter, reserve & yes & no & low & Complementary roles. \\
+Starter, reserve & yes & sometimes & low to medium & The reserve covers part of the starter's minutes. \\
+Starter, reserve & no & no & low & Separate units. \\
+Starter, reserve & no & yes & \textbf{high} & The classic pair of a depth chart. \\
+Reserve, reserve & no & yes & \textbf{high} & Clear alternates. \\
+Reserve, reserve & no & no & low & Separate rotations. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Substitutions: the primitive process}
+\label{sec:subs}
+\subsection{Who comes in, given who goes out}
+Because the matching is latent, the likelihood is written for sets \src{P}. Given the leavers, each set of $k$ players on the bench has the probability
+\begin{equation}\label{eq:setlik}
+ \Pr(\Inn_t\mid\Out_t)=\frac{\exp\bigl(\sum_{j\in\Inn_t}\sum_{i\in\Out_t}\alpha_{ji}\bigr)}
+ {\sum_{I'\subseteq B_t,\ |I'|=k}\exp\bigl(\sum_{j\in I'}\sum_{i\in\Out_t}\alpha_{ji}\bigr)} .
+\end{equation}
+This is a log-linear model over sets. An entrant's credit is shared among the leavers by the affinities themselves, as the fit learns them, and not
+by a rule fixed beforehand.
+
+\subsection{The whole event}
+The general score of an event adds the leavers' and entrants' own terms, the fit of an entrant with those who stay, and the matchup \src{L}:
+\begin{equation}\label{eq:score}
+ f(\Out,\Inn)=\sum_{i\in\Out}\phi_i(C,x)+\sum_{j\in\Inn}\psi_j(B,x)+\sum_{j\in\Inn}\sum_{i\in\Out}\gamma_{j\to i}
+ +\sum_{j\in\Inn}\ \sum_{k\in C\setminus\Out}\kappa(j,k)+\sum_{j\in\Inn}\sum_{m\in O}\mu(j,m),
+\end{equation}
+and $p(\Out,\Inn\mid C,B,O,x)\propto\exp f(\Out,\Inn)$ over the feasible events. Three refinements:
+\begin{itemize}
+\item \textbf{Size.} $p(\Out,\Inn)=p(k)\,p(\Out,\Inn\mid k)$. With five on the court there are $\binom{5}{k}\binom{|B|}{k}$ events of size $k$.
+\item \textbf{Time.} A player is likelier to leave once past the usual length of a stint, and likelier to be on at the times of a game when he usually
+is \src{P}: $\phi_j(t)=\theta^{\mathrm{base}}_j+\lambda\max(0,\mathrm{stint}_j-\bar{\mathrm{s}}_j)-\tau_j(t)$ and $\psi_j(t)=\theta^{\mathrm{base}}_j+\tau_j(t)$, with $\tau_j(t)$ the player's usual presence at that time of a game.
+\item \textbf{Composition, not timing.} \emph{When} a coach substitutes depends on timeouts, fouls and the end of a period. \emph{Who} changes with whom
+is where competition, complementarity and matchup live. The theory therefore conditions on a substitution taking place and models its composition \src{L}.
+\end{itemize}
+
+\subsection{What the process implies}
+A model of substitutions is a model of the next five, and so of the whole path $\{C_t\}$, which is constant between events. The quantities usually
+modelled one by one are functionals of that path \src{L}:
+\begin{itemize}
+\item minutes and shared minutes are the integrals of Equation~\eqref{eq:minutes};
+\item the starting five is the path's first value, $S=C_0$, under the context before the game;
+\item who is active restricts the states the path can visit.
+\end{itemize}
+So starts, minutes and time together are projections of one structure, not separate targets with separate parameters. This is what permits a rate
+measured from substitutions to enter a law for the starting five.
+
+\section{The starting five}
+\label{sec:five}
+\subsection{The top of the chart}
+The five who start are the top line, and roles are defined relative to them: a reserve competes with a starter for that starter's role. Player $i$ is
+at the top if he starts whatever the availability of the others, and the probability of it averages over the contexts \src{P}:
+\begin{equation}\label{eq:top}
+ \Pr(i\text{ at the top})=\sum_{h_{-i}}p\bigl(s_i=1\mid h_{-i}\bigr)\,p(h_{-i}).
+\end{equation}
+
+\subsection{The law of a subset}
+The five is one draw from all fives of the available players. Strong players are likely to be in it; two players who replace one another are unlikely
+to be in it together \src{P}:
+\begin{equation}\label{eq:subset}
+ \boxed{\;\Pr(S)=\frac{1}{Z}\exp\Bigl(\sum_{i\in S}\theta_i-\gamma\sum_{\{i,j\}\subseteq S}\psi_{ij}\Bigr),\qquad \psi_{ij}=\sigma(\alpha_{ij}+\alpha_{ji}),\;}
+\end{equation}
+with $Z$ the sum over every five. The law is joint: who else is chosen changes a player's chance, and exactly five are chosen.
+
+The source expected $Z$ to need approximation (sampling, contrastive estimation). For one team it does not: the largest available set has 17
+players, and $\binom{17}{5}=6{,}188$. The spoke sums over every five.
+
+\subsection{Two other forms}
+\textbf{Factorised.} Each player starts with probability $\sigma(\theta_i-b)$ and each pair of starters adds $\log(1-\psi_{ij})$ \src{P}. It needs no
+$Z$, but it cannot say that exactly five start, nor that if one player does not then one of a few others must.
+
+\textbf{By composition.} This form was written for the five on the court at any time. Let $c(S)$ count the guards, forwards and centres of a five, and $\pi_c$ be how often the league plays that composition. Then
+\src{M}
+\begin{equation}\label{eq:composition}
+ \Pr(S\mid A)=\pi_{c(S)}\prod_{i\in S}\theta_i\prod_{i\in A\setminus S}(1-\theta_i).
+\end{equation}
+Players are independent given the composition. The term $\log\pi_{c(S)}$ is a property of the whole five that no sum over pairs reproduces exactly: in
+the source's count of lineups, two forwards, two guards and a centre has $\pi=0.32$, and five guards $0.0001$.
+
+\subsection{Who is left out}
+The same subset form describes which healthy players take part, with $a_i=1$ for those who do \src{P}:
+$\Pr(a)\propto\exp\bigl(\sum_i a_i(\theta_i-b)-\sum_{i<j}\psi_{ij}\,a_ia_j\bigr)$. It speaks to the bottom of the order as starts speak to the top.
+
+\section{Substitutes or complements}
+\label{sec:complements}
+\subsection{Why time together is ambiguous}
+Two players seldom on the court together may be substitutes. Or one of them may seldom play at all. Or each may be a reserve for a third: $j$ never
+shares the court with $i$ because $j$ comes in for $i$'s own reserve \src{B}. Time together says something about competition only once the two
+players' own minutes are accounted for.
+
+\subsection{A model of shared time}
+Let $\varrho_{ij}=m_{ij}/T$ be the share of a game the two spend together. Its expectation is high only if both are regulars \emph{and} they are not
+substitutes \src{P}:
+\begin{equation}\label{eq:cooc}
+ \mathbb{E}[\varrho_{ij}]=(1-A_{ij})\,T_{ij},\qquad T_{ij}=\sigma\bigl(\smin(\theta_i,\theta_j)\bigr),\qquad A_{ij}=\sigma\bigl(\smax(\alpha_{ij},\alpha_{ji})\bigr),
+\end{equation}
+with the smooth minimum and maximum $\smin(a,b)=-\tfrac{1}{\beta}\log(e^{-\beta a}+e^{-\beta b})$ and $\smax(a,b)=\tfrac{1}{\beta}\log(e^{\beta a}+e^{\beta b})$,
+and $\varrho_{ij}\sim\mathrm{Beta}\bigl(c\,\mathbb{E}[\varrho_{ij}],\,c\,(1-\mathbb{E}[\varrho_{ij}])\bigr)$. The weaker player limits the time together; the
+stronger of the two affinities, in either direction, removes it.
+
+\subsection{Conflict}
+A direct score for a pair \src{C}: with $K(\cdot,\cdot)\in[0,1]$ a kernel on positions,
+\begin{equation}\label{eq:conflict}
+ Y_{ji}=K(\mathrm{pos}_i,\mathrm{pos}_j)\Bigl(1-\frac{m_{ij}}{m_j}\Bigr),
+\end{equation}
+with the minutes taken over the games both were active. $Y_{ji}$ is large when $j$ seldom plays with $i$ and their positions overlap; for a pair
+without history it is the kernel alone. The conflict of a five with indicator $x\in\{0,1\}^{R}$ is the quadratic form
+\begin{equation}\label{eq:quad}
+ \mathrm{C}(x)=x^{\top}Yx,\qquad\text{or symmetrically}\quad \tfrac12\,x^{\top}(Y+Y^{\top})x .
+\end{equation}
+This is a sum over the pairs of a five: a term of exactly the kind Equation~\eqref{eq:subset} takes. The source also splits $Y$ by starter status
+($SYS$, $SY(I-S)$ and so on, with $S=\mathrm{diag}(s)$) and reads its singular vectors: who is most affected by the conflict, and who causes it.
+
+\subsection{Lift}
+\emph{This spoke's estimator of $\kappa$.} The time two players spend together, against what their separate minutes would give if each were on the
+court independently of the other:
+\begin{equation}\label{eq:lift}
+ \mathrm{lift}_{ij}=\log\frac{m_{ij}+k}{m_i\,m_j/T+k}.
+\end{equation}
+It is zero without history, negative for substitutes and positive for complements. A player who seldom plays has a small expected time with anyone,
+so his lift stays near zero: the first ambiguity above is removed by construction. The third, the chain of reserves, is not.
+
+\subsection{Low rank}
+With every pair free, $\kappa$ has more entries than a season can fix. A bilinear form $\kappa_{ij}=u_i^{\top}v_j$ with three to five dimensions,
+started from the singular vectors of the counts of lineups, is the proposal of \src{D}. The same source reads roles from the chart without position
+labels, by clustering players on $W_{ij}=\gamma_{j\to i}+\gamma_{i\to j}-\kappa_{ij}$: high for two players of one role, low for complements.
+
+\section{The health context}
+\label{sec:health}
+\subsection{Everything is conditional}
+Each model above is a statement about $\Pr(\text{event}\mid h)$. Pooling over contexts confounds \src{P}:
+\begin{itemize}
+\item two competitors who share the court only when injuries force it look, pooled, like complements;
+\item a reliable reserve's minutes are hidden for as long as the starter is healthy.
+\end{itemize}
+Three remedies are proposed. Estimate from games at full strength only. Or condition each term on $h$, giving less weight to evidence from unusual
+contexts. Or let the parameters depend on the context, $\theta_i(h)$ and $\gamma_{j\to i}(h)$, which is the most flexible and needs the most data.
+
+\subsection{Availability intensities}
+The effect of one player's availability on another's playing time can be estimated directly \src{A}. With $Y^{g}_i$ the share of game $g$ that $i$
+plays and $X^{g}_j=1$ if $j$ is available,
+\begin{equation}\label{eq:avail}
+ Y^{g}_i\sim N\bigl(\mu_i+\textstyle\sum_{j\neq i}\theta_{ij}X^{g}_j,\ \sigma^2_Y\bigr),\qquad
+ \theta_{ij}\sim N\bigl(\beta^{\top}h(s_i,p_i,s_j,p_j),\ \sigma^2_\theta\bigr),\qquad \beta\sim N(0,\sigma^2_\beta I).
+\end{equation}
+\Needspace{7\baselineskip}
+Two things matter here.
+\begin{itemize}
+\item It is a regression on all team-mates at once, so the effects of two players who are absent together are separated.
+\item The prior mean is not zero. It depends on the kind of pair: $h$ holds the two players' start rates, the rate at which both start, whether they
+share a position, and whether either is a centre. A pair without history gets what the league shows for such pairs.
+\end{itemize}
+The estimate is unstable without the prior when the two have not been team-mates, when $i$ seldom plays, or when $j$ is seldom available.
+
+The same regression appears with absence indicators and a ridge penalty in \src{F}, for a player's score $\tilde s_{g,i}$ in the minutes model there:
+$\hat\beta_i=(X_i^{\top}X_i+\lambda I)^{-1}X_i^{\top}\tilde s_i$, and for a set $J$ of absent players the mean moves by $\sum_{j\in J}\hat\beta_{ij}$.
+One point of care carries over: the response is centred on the player's own mean, not on the game's, because removing a strong player raises every
+other player's score relative to the game and would bias every $\hat\beta_{ij}$ upward. There the column of a player who is seldom absent has almost no variance, and the penalty is what keeps his coefficients near zero.
+
+\subsection{Openings as substitutions}
+If the five that opens a game is treated as a substitution into the places of those who are missing, then a reserve who starts for twenty games in an
+injured starter's place raises $\gamma_{j\to i}$ in the ordinary way, and no separate input for injuries is needed \src{D}.
+
+\section{What can be identified}
+\label{sec:ident}
+From substitution events alone \src{L}:
+\begin{itemize}
+\item \textbf{Shift.} Adding a constant to every score changes nothing: the normalisation absorbs it.
+\item \textbf{Leaving against entering.} Adding $a$ to every $\phi_i$ and subtracting it from every $\psi_j$ changes nothing, because as many enter as
+leave. Only the difference between the two tendencies is identified.
+\item \textbf{Propensity against replacement.} A player can be on the court often because his propensity is high or because the competition for his
+place is weak. Substitutions alone may not separate the two.
+\item \textbf{Replacement, up to a constant for each place.} Given that $i$ leaves, the choice among the bench is a multinomial logit, and
+\begin{equation}\label{eq:ident}
+ \log\frac{p(j)}{p(j')}=(\gamma_{j\to i}-\gamma_{j'\to i})+(\psi_j-\psi_{j'})+\dots
+\end{equation}
+With enough variety in who is on the bench, $\gamma_{j\to i}$ is identified up to a constant $c_i$ for each outgoing player. One fixes it by
+$\sum_j\gamma_{j\to i}=0$ and $\sum_i\theta_i=0$.
+\end{itemize}
+Three consequences for any model built on this.
+\begin{itemize}
+\item Compare the candidates for one place. A rate for $i$'s place and a rate for $k$'s place are not on one scale.
+\item In a law for fives, only differences between players count.
+\item Separating propensity from competition needs evidence other than substitutions: starts and minutes over different sets of available players.
+\end{itemize}
+
+\section{The theory and the chart in service}
+\label{sec:model}
+The chart in service since 20 December 2026 (\code{2026-12-20_depth_edge}) gives every five $S$ of the available players the probability
+\begin{equation}\label{eq:law}
+ P(S\mid A,O)\propto\exp u(S),\qquad u(S)=\sum_{i\in S}\bigl[\theta_i+v_i(A)+m_i(O)\bigr]+\sum_{\{i,j\}\subseteq S}\phi_{ij}.
+\end{equation}
+This is Equation~\eqref{eq:subset} with $Z$ computed exactly. The table sets each part of the theory against it.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.25\linewidth}YY@{}}
+\toprule
+Theory & In the chart & Not used \\
+\midrule
+The law of a subset, \eqref{eq:subset} & The same law, summed over every five. & Nothing in form. \\
+Propensity $\theta_i$ & Priority: eleven inputs from starts and minutes, at two time scales and for this team. & --- \\
+Replacement $\gamma_{j\to i}$, \eqref{eq:rho} & $\fillr_{ij}$: places of $i$ that $j$ took, per chance, pulled toward the league's rate for the two positions. It enters as a logarithm inside the law. & The set likelihood \eqref{eq:setlik}: credit for a change of several players is shared by position alone. \\
+Penalty $\psi_{ij}$ on a pair of starters, \eqref{eq:subset} & Competition $\phi_{ij}$: three indicators of listed position and, since 20 December 2026, four inputs from the pair's own history (the next two rows). & A free $\psi_{ij}$ for every pair: the penalty is a fitted function of seven inputs. \\
+Complementarity and conflict, \eqref{eq:cooc}--\eqref{eq:lift} & Conflict and lift, from the seconds two players share, are two of the four. & The model of shared time \eqref{eq:cooc} is not fitted, and nothing is of low rank. \\
+The three-factor edge, \eqref{eq:three} & The depth edge: the product, added over both orders of the pair, with one weight for two starters of the last game and one for any other pair. & The direction. The law uses the pair's sum, not who is behind whom. \\
+Health context, Section~\ref{sec:health} & For pairs, and additively: the starts $j$ gains without a missing starter, and gives back to one who returns. Since 20 December 2026 also $j$'s start rate in the season's games with the same core available. & The edges themselves are pooled over contexts. \\
+Availability intensities, \eqref{eq:avail} & $\mathrm{gain}_{ij}$: a difference of start rates, pulled toward zero. & A prior by kind of pair; a regression on all absences at once. \\
+Composition of the five, \eqref{eq:composition} & Pairs of bigs and of guards. & A term for the whole five. \\
+Matchup $\mu(j,m)$, \eqref{eq:score} & Guards, bigs and height against the opponent's projected starters. & Player against player. \\
+Timing and stints, \eqref{eq:score} & Nothing: the chart describes the opening and who replaces whom, not when. & Outside this spoke's question. \\
+Identification, Section~\ref{sec:ident} & Rates enter as logarithms in a softmax over the candidates; the edges out of $i$ divide $i$'s own chance of starting. & --- \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{What the theory suggests, and a test}
+\label{sec:open}
+\subsection{Five inputs}
+Until 20 December 2026 the chart compared two players of a five by listed position only: it kept the seconds two players share and the three
+counts of Equation~\eqref{eq:three}, and used neither. Five inputs follow from the theory, all from counts the spoke already kept. Write $T_{ij}$ for the seconds $i$ and $j$ were on the court together
+in the games both were available, $T^{(i)}_{j}$ for $j$'s seconds in those games, $G_{ij}$ for the number of them in which either played, and
+$k=600$ seconds. These counts fade by $0.97$ a game. $K_{ij}=e^{-0.7\,d_{ij}}$ is the spoke's kernel on the steps between two listed positions, and
+$q_{ij}$ its estimate of the chance that $i$ plays longer than $j$.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.19\linewidth}L{0.47\linewidth}Y@{}}
+\toprule
+Input & Definition & From \\
+\midrule
+Mutual fill & $\fillr_{ij}+\fillr_{ji}$ & $\psi_{ij}$ of \eqref{eq:subset} \\
+Lift & $\log\dfrac{T_{ij}+k}{T^{(j)}_{i}T^{(i)}_{j}/(2880\,G_{ij})+k}$ & \eqref{eq:lift} \\[6pt]
+Conflict & $K_{ij}\Bigl(1-\dfrac{T_{ij}}{T^{(i)}_{j}+k}\Bigr)$, plus the same with $i$ and $j$ exchanged & \eqref{eq:conflict}, \eqref{eq:quad} \\[6pt]
+Depth edge & $\Bigl(1-\dfrac{T_{ij}}{T^{(i)}_{j}+k}\Bigr)\fillr_{ij}\,q_{ij}$, plus the same exchanged & \eqref{eq:three} \\[6pt]
+Start rate in like contexts & $\dfrac{n_j}{n_j+1}\,(r_j-\ell_j)$, defined below & Section~\ref{sec:health} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The first four are summed over the ten pairs of a five and given one weight each, beside the three indicators of position. The fifth is an input of
+a player. Take the eight listed players with the highest long average of minutes as the core. For an earlier game $g$ of this season, let $\eta_g$ be
+the number of core players whose availability then differs from tonight's, and $w_g=e^{-\eta_g}\,0.98^{\text{age}}$. Then $r_j$ is $j$'s start rate
+over his available games weighted by $w_g$, $n_j$ the weight behind it, and $\ell_j$ his start rate this season. The input is how much more often $j$
+has started in contexts like tonight's than in general. All five are this spoke's estimators.
+
+\subsection{Each alone, and all together}
+\label{sec:alone}
+Each form was fitted to 2018--19 to 2022--23 and scored on the 2,460 openings of 2023--24, as \code{docs/method.md} does when a form is chosen.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}Yrrrrrl@{}}
+\toprule
+ & \multicolumn{4}{c}{Log loss} & Five right & Difference, all \\
+\cmidrule(lr){2-5}
+Form & All & Starter missing & Five changed & Unchanged & All & with 90\% interval \\
+\midrule
+Form of 19 December & 1.172 & 2.107 & 2.434 & 0.219 & 72.2\% & \\
++ mutual fill & 1.142 & 2.034 & 2.373 & 0.222 & 72.9\% & $-0.030$ \ $[-0.039,-0.022]$ \\
++ lift & 1.148 & 2.067 & 2.359 & 0.223 & 72.6\% & $-0.024$ \ $[-0.033,-0.016]$ \\
++ conflict & 1.134 & 2.035 & 2.331 & 0.223 & 72.0\% & $-0.038$ \ $[-0.048,-0.029]$ \\
++ depth edge & 1.122 & 1.988 & 2.330 & 0.224 & 73.2\% & $-0.050$ \ $[-0.061,-0.040]$ \\
++ start rate in like contexts & 1.159 & 2.098 & 2.393 & 0.215 & 72.4\% & $-0.013$ \ $[-0.019,-0.006]$ \\
++ all five & \textbf{1.102} & \textbf{1.963} & \textbf{2.268} & 0.223 & 72.9\% & $-0.070$ \ $[-0.084,-0.058]$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Starter missing: a starter of the last game is not available (649 openings). Five changed: all five are available and the five changes (505).
+Unchanged: all five are available and start again (1,306). Intervals from resampling games.}
+
+\begin{itemize}
+\item \textbf{Every pair input from the graph lowers the loss, and the depth edge by the most.} It is Equation~\eqref{eq:three}, used as
+Equation~\eqref{eq:subset} prescribes: a penalty on starting two players of whom one is the other's reserve.
+\item \textbf{The gain is where the chart was weakest}: with a starter missing ($-0.120$ for the depth edge alone), and when the five changes with
+everyone available ($-0.104$), which the chart of 19 December did not explain.
+\item \textbf{The unchanged five loses a little} with every pair input (0.219 to between 0.222 and 0.224).
+\item Fitted together, the weight of mutual fill falls to $-0.05$ from $-1.18$: the depth edge contains it. The weight of ``same position'' turns
+from $-0.26$ to $+0.20$: listed position no longer carries the competition.
+\end{itemize}
+
+\Needspace{8\baselineskip}
+\subsection{Choosing a form}
+\label{sec:choosing}
+Still on 2023--24:
+\begin{itemize}
+\item \textbf{In the depth edge, exclusivity carries the gain.} Without that factor the loss is 1.147 against 1.122. Without the factor for minutes
+the loss is the same when the edge stands alone (1.121), and 0.003 higher beside the other inputs. The edge is kept as the theory defines it.
+\item \textbf{The constant hardly matters}: 1.121 with $k=300$ seconds and 1.123 with $1{,}200$.
+\item \textbf{Three of the other four inputs still add something beside the edge.} Added one at a time, the best first: conflict ($-0.0102$,
+interval $-0.0149$ to $-0.0057$), the start rate in like contexts ($-0.0061$, $-0.0104$ to $-0.0018$), lift ($-0.0034$, $-0.0062$ to $-0.0005$). Mutual
+fill then lowers the loss by $0.0002$ and is left out.
+\item \textbf{The edge needs two weights, by starter status}, as the source of the conflict score splits its matrix (Section~\ref{sec:complements}).
+Between two starters of the last game the fitted weight is $-0.40$; for any other pair it is $-3.06$. With one weight the edge penalises starters who
+relieve one another during games, and that is what cost the unchanged five. With two, the unchanged five does better than in the form of 19 December (0.210
+against 0.219). Three weights for the edge (two starters, a starter and a reserve, two reserves) together with three for conflict give 1.094
+against 1.096: a gain of 0.002 for three more weights, which was not taken.
+\end{itemize}
+\textbf{The form chosen} has five new weights: the depth edge between two starters of the last game, the depth edge for any other pair, conflict,
+lift, and the start rate in like contexts.
+
+\subsection{Confirmation on 2024--25}
+The form was then fitted to 2018--19 to 2023--24 and scored once on the 2,460 openings of 2024--25, beside the chart then in service.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}Yrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Log loss} & \multicolumn{2}{c}{Five right} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Openings & Number & 19 Dec. & New form & 19 Dec. & New form \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{2023--24, which chose the form}}\\
+All & 2,460 & 1.172 & 1.096 & 72.2\% & 73.5\% \\
+A starter of the last game missing & 649 & 2.107 & 1.949 & 42.4\% & 47.3\% \\
+All five there, five changed & 505 & 2.434 & 2.290 & 45.3\% & 47.1\% \\
+All five there, five unchanged & 1,306 & 0.219 & 0.210 & 97.3\% & 96.8\% \\
+\addlinespace
+\multicolumn{6}{@{}l}{\textit{2024--25, which did not}}\\
+All & 2,460 & 1.375 & \textbf{1.284} & 66.1\% & \textbf{68.4\%} \\
+A starter of the last game missing & 758 & 2.400 & \textbf{2.189} & 38.0\% & \textbf{43.4\%} \\
+All five there, five changed & 571 & 2.254 & \textbf{2.156} & 42.2\% & \textbf{44.8\%} \\
+All five there, five unchanged & 1,131 & 0.245 & \textbf{0.236} & 96.9\% & 97.0\% \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{On 2024--25 the column ``19 Dec.'' is the chart \code{2026-12-19_replacement} and the new form is the chart \code{2026-12-20_depth_edge}. Bold: the 90\%
+interval of the difference, from resampling games, excludes zero. Differences in log loss on 2024--25: all $-0.092$ ($-0.107$ to $-0.077$); a starter
+missing $-0.211$ ($-0.246$ to $-0.176$); five changed $-0.098$ ($-0.136$ to $-0.061$); unchanged $-0.009$ ($-0.016$ to $-0.001$). On 2023--24, all:
+$-0.076$ ($-0.090$ to $-0.063$).}
+
+\begin{itemize}
+\item \textbf{The gain holds on the season that did not choose the form}, and is larger there.
+\item Every group improves on 2024--25, the unchanged five included. The most likely five is right 2.3 points more often (1.5 to 3.3).
+\item The weights hardly move between the two fits: the edge $-0.40$ and $-3.06$, then $-0.49$ and $-3.11$; conflict $-0.45$ in both; lift
+$+0.27$ in both; the start rate in like contexts $+2.10$ and $+2.09$.
+\end{itemize}
+
+\Needspace{10\baselineskip}
+\subsection{In the chart}
+The form entered the package on 20 December 2026 (\code{replacement.pair_rates}, \code{pair_inputs}, \code{like_context}), was fitted as
+\code{2026-12-20_depth_edge}, and has been the chart in service since that day. The specification describes it.
+\begin{itemize}
+\item \textbf{The package reproduces the test.} Fitted with the package, the new form gives the figures of the table above on both seasons (1.0957 and
+1.2836). Refitting the two earlier forms with the changed code returns the stored weights of \code{2026-12-19_plain} and
+\code{2026-12-19_replacement} exactly, and with the earlier chart the changed code writes the same tables as before, value for value.
+\item \textbf{Who takes an open place.} When one starter is missing and the other four start, the likeliest five that keeps the four names the player
+who takes the place in 58.5\% of the 422 cases of 2024--25, against 54.5\% for the chart of 19 December and 46.0\% for the plain chart.
+\item \textbf{The edge moves the answer where the bench is deep.} Before Denver's game of 20 December 2026 the chart of 19 December gave Joki\'c's
+place to Derrick Jones Jr. (0.67, against 0.18 for Marvin Bagley III), the best player outside the five. The new chart gives Bagley 0.53 and Jones
+0.31. Bagley's depth edge with Joki\'c is 0.34 and his edges with the four who remain add up to 0.19; Jones has edges of 0.33 and 0.25 with two of the
+four. No game has yet said which chart is right there.
+\item \textbf{The earlier weights give way.} Beside the new inputs the short start rate falls from $+2.53$ to $+0.33$, the last game's five from
+$+2.18$ to $+1.03$, and the count of pairs at one position turns from $-0.26$ to $+0.19$, as it did on 2023--24.
+\item \textbf{The chances stay calibrated.} Players given 50\% to 70\% started 62\% of the time and players given 2\% to 10\% started 4.3\%; those given
+10\% to 30\% (18\% on average) started 15\%.
+\item \textbf{A reader can follow it.} The pair inputs of every past game are stored, and the constants are stored with the weights. A check
+written from the stored definitions alone, sharing no code with the spoke, recomputes the stored chances to $10^{-14}$; the rotation model's reader
+reported the same for all 19,866 team-games.
+\end{itemize}
+
+\textbf{What the test is and is not.} The comparisons among forms (Sections~\ref{sec:alone} and~\ref{sec:choosing}) were run with scripts outside the package, against the
+package as it was before the change; they are kept in \code{docs/theory/experiments}, and the forms that were not chosen are not in the package. Apart
+from $k$, the constants (the fades, the core of eight, the weight per difference of context, the prior weight of one game) were set once and not
+searched. The form was fixed on 2023--24 before 2024--25 was scored. The ideas come from notes of 2024 and 2025, some written after that season, so
+2024--25 tests the form and the weights; it is not a blind test of the ideas. Games of 2025--26 and later have not been scored.
+
+\Needspace{8\baselineskip}
+\textbf{Not yet tried.}
+\begin{itemize}
+\item Sharing the credit of a change of several players by the pair's own history, as the set likelihood \eqref{eq:setlik} would, and not by position alone.
+\item The regression on all absences at once, with a prior by kind of pair, in place of $\mathrm{gain}_{ij}$ (Equation~\eqref{eq:avail}).
+\item A term for the composition of the whole five (Equation~\eqref{eq:composition}).
+\item Openings counted as substitutions into the places of the missing (Section~\ref{sec:health}).
+\item Chains: a missing starter's place taken by a player whose own place is taken by a third. Neither the edges nor the lift see them.
+\item The direction of the edge. The law uses $\Pr(i\succ j)+\Pr(j\succ i)$; which of the two is larger could also say who takes a missing starter's place, beside the fill rate.
+\item The constants of the start rate in like contexts: the size of the core, the weight per difference, the fade and the prior weight.
+\end{itemize}
+
+\section{Sources}
+\label{sec:sources}
+All are in \code{~/Dropbox}. The date is that of the file.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+ & Document \\
+\midrule
+\src{P} & \emph{Probabilistic Depth Charts: Attention-Based Probabilistic Substitution Model}, Aaron John Danielson, August 2025.
+ \path{swish_analytics/probabilistic_depth_charts/probabilistic_depth_charts.tex} \\
+\src{L} & The paper of \code{lineup_inference}, April 2026: its sections on theory, derived observables, identifiability, and the note on
+ conditioning on a substitution. \path{lineup_inference/archive/nba_substitutions/paper/} \\
+\src{C} & \emph{Depth Chart Conflict Analysis}, Aaron John Danielson, September 2025.
+ \path{swish_analytics/Documents/depth_chart_conflict.tex} \\
+\src{A} & \emph{Pairwise Availability Intensities}, no author line, August 2024.
+ \path{swish_analytics/Documents/pairwise_availability_intensities.tex} \\
+\src{M} & \emph{Possible Lineup Model}, no author line, July 2024. \path{swish_analytics/Documents/lineup_model_proposal.tex} \\
+\src{B} & Notes on features for pairs that cannot share the court, September 2025. \path{swish_analytics/Documents/lineup_evaluator_feature_brainstorm.rtf} \\
+\src{D} & \emph{Deep Generative Substitutions: Research Plan}, April 2026. \path{cassis/deep_generative_substitutions_plan.md} \\
+\src{F} & \emph{Normalizing Flows for the Capped Simplex}, Aaron John Danielson, April 2026: the section on absent players.
+ \path{capped_simplex_methods/papers/main.tex} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The score $D$ of \code{lineup_inference}, which multiplies an advantage in minutes, a substitution rate, the sum of the two directed rates and a
+kernel on position, is a relative of Equation~\eqref{eq:three}. \code{docs/method.md} records that, used alone to fill a missing starter's place, it
+chose the right player less often than the player with the most minutes. The test above uses the edge differently: as a penalty between two members
+of a five, inside the fitted law.
+
+\end{document}

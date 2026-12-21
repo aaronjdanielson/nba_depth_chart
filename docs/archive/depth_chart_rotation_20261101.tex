@@ -1,0 +1,544 @@
+% Standalone source. Compile twice with pdfLaTeX, or run latexmk -pdf depth_chart.tex.
+% No external figures, bibliography, font files, or shell escape are required.
+% Source: the user-supplied depth_chart.md. Reported results are not new experiments.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage[margin=0.86in,top=0.78in,bottom=0.80in,headheight=15pt,headsep=16pt]{geometry}
+\usepackage{microtype,amsmath,booktabs,tabularx,array,xcolor}
+\usepackage{enumitem,needspace,fancyhdr,titlesec,listings,xurl}
+\usepackage[colorlinks=true,linkcolor=navy,urlcolor=teal,citecolor=navy]{hyperref}
+\definecolor{navy}{HTML}{213B50}
+\definecolor{teal}{HTML}{166E75}
+\definecolor{muted}{HTML}{52616D}
+\definecolor{rulegray}{HTML}{D3DBDF}
+\definecolor{codebg}{HTML}{F4F6F7}
+\hypersetup{pdftitle={Availability-Aware Depth Charts},
+ pdfsubject={A probabilistic model of starting lineups and its integration into the rotation simulator},
+ pdfauthor={Portal Pivot}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.48em}
+\setlength{\emergencystretch}{2em}
+\linespread{1.035}
+\widowpenalty=10000
+\clubpenalty=10000
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+\titleformat{\section}{\large\bfseries\sffamily\color{navy}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\normalsize\bfseries\sffamily\color{navy}}{\thesubsection}{0.65em}{}
+\titlespacing*{\section}{0pt}{2.0ex plus 0.5ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.4ex plus 0.4ex}{0.45ex}
+\setlist{leftmargin=1.5em,itemsep=2pt,topsep=3pt,parsep=0pt}
+\renewcommand{\arraystretch}{1.16}
+\setlength{\tabcolsep}{6pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\ind}{\mathbf{1}}
+\newcommand{\logit}{\operatorname{logit}}
+\newcommand{\lse}{\operatorname{LSE}}
+\newcommand{\argmax}{\operatorname*{arg\,max}}
+\newcommand{\argmin}{\operatorname*{arg\,min}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\candidates}{\mathcal{S}}
+\newcommand{\smallnote}[1]{\par{\footnotesize\color{muted}#1\par}}
+\newenvironment{keypoint}{\par\medskip\begingroup\color{navy}\hrule\smallskip\noindent}{\par\smallskip\hrule\endgroup\medskip}
+\lstset{basicstyle=\ttfamily\footnotesize,backgroundcolor=\color{codebg},
+ frame=single,rulecolor=\color{rulegray},framerule=0.35pt,
+ xleftmargin=5pt,xrightmargin=5pt,framexleftmargin=5pt,framexrightmargin=5pt,
+ breaklines=true,breakatwhitespace=false,columns=fullflexible,keepspaces=true,
+ showstringspaces=false,aboveskip=7pt,belowskip=7pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{navy}Availability-aware depth charts}
+\fancyhead[R]{\small\sffamily\color{muted}Model reference}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Portal Pivot \enspace / \enspace 1 November 2026}
+\fancyfoot[R]{\small\sffamily\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\footrulewidth}{0pt}
+
+\begin{document}
+\thispagestyle{plain}
+{\small\sffamily\bfseries\color{teal}PREGAME ROTATION MODELING}\par
+\vspace{0.12in}
+{\LARGE\sffamily\bfseries\color{navy}Availability-Aware Depth Charts}\par
+\vspace{0.04in}
+{\large\color{muted}A probabilistic model of the starting five}\par
+\smallskip
+{\small Technical reference \enspace | \enspace 1 November 2026}
+
+\begin{keypoint}
+\textbf{Purpose.} Estimate which five players will start, given the available roster and pregame history. Preserve information about a player's established role when he is unavailable, but use current-team evidence to recognize changes in that role.
+
+\textbf{Integration.} Fit a small depth-chart model separately. Use its player priorities to adjust the rotation model's opening distribution. The reference configuration is \code{v1l + depth_joint}.
+
+\textbf{Scope.} This component changes the opening distribution only. It does not directly specify in-game replacements, substitution times, or player minutes.
+\end{keypoint}
+
+A depth score, a starting probability, and a rotation plan are different objects. The depth score summarizes a player's priority. Starting probabilities describe complete five-player choices under a specified availability scenario. The rotation model then generates the path after the opening five has been chosen.
+
+This note defines those objects, explains how they are fitted and combined, and summarizes the reported development results. Implementation names and coefficient tables are collected in the appendices so that the main description can be read without following the code.
+
+\smallnote{\textbf{Source and status.} This document rewrites the supplied \code{depth_chart.md}. Unless stated otherwise, numerical results refer to snapshot \code{v2t} and checkpoint \code{mem_v2t_v1l}. They are reported development results, not independently rerun experiments or untouched-test estimates. The checkpoint in service since 19 December 2026, \code{mem_hub1219_v1l}, refitted the chart and the opening law on hub data: the method is the same, the chart's coefficients are close to those listed, and the opening law is $a=0.61$, $\gamma=-0.22$, $\lambda_\theta=0.53$, $\lambda_O=1.16$.}
+
+\section{What the model predicts}
+\label{sec:target}
+Let $g$ index a team-game. Write $R_g$ for the team's membership roster and $A_g\subseteq R_g$ for the players available at the forecast cutoff. Let $C_g$ contain the remaining pregame information, including historical player profiles, team context, and the opponent descriptor. The observed starting five is $S_g$.
+
+For any player set $A$ with at least five members, define
+\begin{equation}
+ \candidates(A)=\{S\subseteq A:|S|=5\}.
+\end{equation}
+The standalone depth chart defines a distribution $P_D(S\mid A,C_g)$ over this set. It can be evaluated in two scenarios:
+\begin{align}
+ S_g^{\mathrm{full}}
+ &=\argmax_{S\in\candidates(R_g)}P_D(S\mid R_g,C_g),
+ &&\text{preferred five with all listed members available},\label{eq:full}\\
+ S_g^{\mathrm{avail}}
+ &=\argmax_{S\in\candidates(A_g)}P_D(S\mid A_g,C_g),
+ &&\text{most likely feasible five}.\label{eq:avail}
+\end{align}
+The same fitted coefficients are used in both evaluations. Changing availability changes the candidate set; it does not turn an absence into an observed non-start.
+
+The all-available result is a \emph{model-implied scenario}, not an observed ground-truth hierarchy or an identified causal effect of restoring health. In particular, absent players may have stale profiles, and the model holds the supplied pregame features fixed while changing the support.
+
+An individual starting probability is obtained from the joint law:
+\begin{equation}
+ p_{ig}^{D}(A)=\sum_{S\in\candidates(A):\,i\in S}P_D(S\mid A,C_g),
+ \qquad \sum_{i\in A}p_{ig}^{D}(A)=5.
+\end{equation}
+Ranking players by their individual priorities or marginal probabilities need not recover the most likely complete five. The joint model also considers how the selected players fit together.
+
+\section{Pregame information}
+\label{sec:data}
+\subsection{Membership, availability, and the history cutoff}
+The depth state contains one row per rostered player. Available players appear first, in the rotation record's player order. Unavailable members follow. All profile features use information from before the target game.
+
+For historical games, the reported pipeline uses the box-score listing of active and inactive players. The reported snapshot averages 17.05 listed members per team-game, including 4.38 unavailable players. A scheduled game without a listing falls back to the membership rule based on each player's latest same-season team appearance.
+
+These sources have different meanings. A final box-score listing supports a retrospective evaluation conditional on realized eligibility. It is not necessarily a roster snapshot available before tipoff. The appearance-based fallback can also be stale after a transaction. Forecasts should record the source and cutoff of both membership and availability.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.27\linewidth}Y@{}}
+\toprule
+Player status & Source of the feature row \\
+\midrule
+Available & The target record's pregame profile. \\
+Listed but unavailable & The player's most recent earlier pregame row. \\
+No earlier record & An explicit unseen-member row, with no start history and an eight-minute fallback expectation. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The eight-minute value is an input fallback, not an estimate learned for that player. Unavailable-player rows and role descriptors can become stale during long absences.
+
+For scheduled games, \code{depth_entry_from_record} constructs the available-player portion after the roster scenario has been applied. That is sufficient to forecast the opening. Computing the all-available diagnostic additionally requires the missing members and their profiles.
+
+\subsection{Persistent profiles and current-team evidence}
+Persistent player profiles follow the player across teams. The chart uses short- and long-horizon starting rates with eligibility-clock time constants of five and 25 games, respectively. An unavailable game does not lower the rate. An available game in which the player does not start does contribute a non-start.
+
+Portable history is useful for a new arrival, but it may describe a role that no longer applies. The chart therefore also uses current-team, current-season evidence. Let
+\begin{align}
+ n_{ig}^{\mathrm{local}}
+ &=\#\{\text{earlier games with this team and season in which }i\text{ was available}\},\\
+ \ell_{ig}
+ &=\begin{cases}
+ \dfrac{\text{starts in those games}}{n_{ig}^{\mathrm{local}}}, & n_{ig}^{\mathrm{local}}>0,\\[3pt]
+ 0, & n_{ig}^{\mathrm{local}}=0,
+ \end{cases}\\
+ r_{ig}&=\frac{\min(n_{ig}^{\mathrm{local}},10)}{10}.
+\end{align}
+The model includes both $\ell_{ig}$ and $\ell_{ig}r_{ig}$. The quantity $r_{ig}$ is a bounded sample-size feature. It is not a posterior reliability weight, and the fitted interaction is not constrained to increase trust in local history.
+
+A further indicator records whether the player started both of the team's last two games. This is distinct from starting the player's own last two available games. A returning starter can have a high availability-adjusted start rate while this recent-team indicator is zero.
+
+The previous-start indicator uses the team's most recent earlier game with a known opening five, including across a season boundary. The local rate, in contrast, resets with the team-season. Appendix~\ref{app:features} lists the complete feature basis.
+
+\section{The standalone depth-chart distribution}
+\label{sec:depth}
+For a candidate five $S$, the score is
+\begin{equation}\label{eq:depth-score}
+ u_g(S)
+ =\underbrace{\sum_{i\in S}\theta_{ig}}_{\text{player priority}}
+ +\underbrace{\sum_{\{i,j\}\subseteq S}\phi_{ij,g}}_{\text{role composition}}
+ +\underbrace{\sum_{i\in S}m_{ig}^{\mathrm{opp}}}_{\text{opponent adjustment}}.
+\end{equation}
+The probability of the complete five is
+\begin{equation}\label{eq:depth-law}
+ \boxed{P_D(S\mid A,C_g)=
+ \frac{\exp\{u_g(S)\}}
+ {\displaystyle\sum_{B\in\candidates(A)}\exp\{u_g(B)\}},
+ \qquad S\in\candidates(A).}
+\end{equation}
+A candidate containing an unavailable player has probability zero. The normalizer is evaluated exactly over the enumerated candidate set.
+
+\subsection{Player priority}
+The priority is a linear function of pregame features:
+\begin{equation}\label{eq:priority}
+ \theta_{ig}=w_\theta^\top x_{ig}.
+\end{equation}
+The vector $x_{ig}$ contains 11 transformed inputs. They describe historical starts and minutes, participation, return status, team changes, previous starters, and the local signals defined above.
+
+The coefficients $w_\theta$ are learned. The priorities $\theta_{ig}$ are computed for each game. Neither is an individual starting probability.
+
+There is no common starting threshold. Adding the same constant to every player's priority adds the same $5c$ to every candidate score, which cancels from the softmax. Likewise, a common constant added to all pair scores contributes $10c$ to every five and cancels.
+
+\subsection{Role composition}
+Let $p_{ig}\in\mathbb R^5$ contain the player's position shares in the order point guard, shooting guard, small forward, power forward, and center. Define guard and big shares by
+\begin{equation}
+ g_{ig}=p_{ig,1}+p_{ig,2},\qquad b_{ig}=p_{ig,4}+p_{ig,5}.
+\end{equation}
+The symmetric pair contribution is
+\begin{equation}\label{eq:pair}
+ \phi_{ij,g}
+ =w_{\mathrm{pair}}^\top
+ \begin{pmatrix}p_{ig}^\top p_{jg}\\ b_{ig}b_{jg}\\g_{ig}g_{jg}\end{pmatrix}.
+\end{equation}
+Negative fitted weights discourage particular kinds of role duplication. They are soft preferences, not positional constraints. This model does not contain a separately estimated compatibility parameter for every player pair.
+
+The broader role record may include size and as-of RAPM information. Equation~\eqref{eq:pair} uses only the specified position-derived quantities; the opponent term below additionally uses the stored height feature.
+
+\subsection{Opponent adjustment}
+Let $d_g^{\mathrm{opp}}$ be the centered three-component descriptor of the opponent's projected starters. Its components summarize guard share, big share, and transformed height. The projection uses pregame information about the opponent's available players, not its realized starting five.
+
+With $h_{ig}$ denoting the stored height feature,
+\begin{equation}\label{eq:opponent}
+ m_{ig}^{\mathrm{opp}}
+ =w_{\mathrm{opp}}^\top
+ \left[
+ \begin{pmatrix}g_{ig}\\b_{ig}\\h_{ig}\end{pmatrix}
+ \odot d_g^{\mathrm{opp}}
+ \right].
+\end{equation}
+Here $\odot$ denotes elementwise multiplication. The descriptor must use the same feature scaling and training mean at fitting and forecasting. The reported mean is $(0.502,0.216,0.098)$, stored as \code{report.opp_mean}. If the opponent record is absent, this adjustment is zero.
+
+This is a compact matchup description. It is not a model of individual defensive assignments.
+
+\subsection{Estimation}
+Let $\mathcal T$ be the training team-games, and let $S_g^{\mathrm{obs}}$ be the observed opening five. The shared coefficients minimize
+\begin{equation}\label{eq:fit}
+ \mathcal J(w)
+ =-\sum_{g\in\mathcal T}\log P_D(S_g^{\mathrm{obs}}\mid A_g,C_g)
+ +\frac{\lambda}{2}
+ \left(\|w_\theta\|^2+\|w_{\mathrm{pair}}\|^2+\|w_{\mathrm{opp}}\|^2\right),
+ \qquad\lambda=10^{-2}.
+\end{equation}
+Dividing the entire objective by $|\mathcal T|$ does not change its minimizer. This is penalized maximum likelihood with an exact categorical normalizer. The reported fit uses L-BFGS and batches games by available-roster size. It includes 13,219 openings from the 2018--19 through 2023--24 seasons.
+
+An alternative adds a player--team effect to \eqref{eq:priority}, with Gaussian shrinkage of standard deviation $0.5$. It improves training fit but not the reported validation fit. The shared-coefficient model is therefore the reference. This comparison does not establish why the additional effects fail to generalize, or that player--team effects could never help.
+
+\section{From depth scores to the simulator's opening law}
+\label{sec:opening}
+The standalone chart is not sampled directly in the reference simulator. It supplies priority and opponent terms to a calibrated adjustment of the existing opening distribution.
+
+Let
+\[
+ \mu_g(S)=\mu_{\mathrm{open}}(S\mid C_g)
+\]
+be the rotation checkpoint's complete opening law, including its familiarity gate, lineup scorer, and historical-memory blend. Let $S_g^{-}$ be the previous game's starting five when known. Define the overlap count as zero when that five is unknown.
+
+\Needspace{17\baselineskip}
+\subsection{Reference model: one jointly calibrated distribution}
+Define the adjusted log weight
+\begin{equation}\label{eq:joint-weight}
+ v_g(S)
+ =a\log\mu_g(S)
+ +\gamma|S\cap S_g^{-}|
+ +\lambda_\theta\sum_{i\in S}\theta_{ig}
+ +\lambda_O\sum_{i\in S}m_{ig}^{\mathrm{opp}}.
+\end{equation}
+The reference opening distribution, called \code{depth_joint}, is
+\begin{equation}\label{eq:joint}
+ \boxed{Q_g(S)=
+ \frac{\exp\{v_g(S)\}}
+ {\displaystyle\sum_{B\in\candidates(A_g)}\exp\{v_g(B)\}}.}
+\end{equation}
+The fitted coefficients are approximately
+\begin{equation}
+ (a,\gamma,\lambda_\theta,\lambda_O)=(0.55,-0.16,0.56,2.07).
+\end{equation}
+They are estimated on 1,403 calibration-period openings, with the rotation checkpoint and depth chart frozen.
+
+Equation~\eqref{eq:joint} is a distribution over complete fives. It can represent persistence without a separate repeat decision:
+\begin{equation}
+ P(\text{repeat})=Q_g(S_g^{-})
+\end{equation}
+when the previous five is known and feasible. Repeating is impossible if any of those players is unavailable.
+
+\begin{keypoint}
+\textbf{What is transferred from the chart?} The reference adjustment uses $\theta_{ig}$ and $m_{ig}^{\mathrm{opp}}$. It does not add the standalone chart's pair term $\phi_{ij,g}$ again. Existing lineup-composition information remains inside $\mu_g$. Full-distribution pooling with $P_D$ was a separate experiment, described in Appendix~\ref{app:earlier}.
+\end{keypoint}
+
+The exponent $a<1$ softens the contribution from $\mu_g$ when the other terms are held fixed. It does not prove that every base forecast is overconfident, nor does it imply that the final distribution is less concentrated. The negative overlap coefficient is also a conditional adjustment: the base law and priorities already favor previous starters. It should not be interpreted as a general preference for changing the five.
+
+\subsection{Comparator: an explicit repeat-or-change mixture}
+The comparator \code{repeat_depth} retains a separate probability $\pi_g$ of repeating the previous five. When that five is feasible and alternatives exist, let
+\begin{equation}\label{eq:alternative}
+ q_g^{\mathrm{alt}}(S)
+ =\frac{\exp\{v_g(S)\}}
+ {\displaystyle\sum_{B\in\candidates(A_g),\,B\ne S_g^{-}}\exp\{v_g(B)\}},
+ \qquad S\ne S_g^{-}.
+\end{equation}
+The complete opening law is
+\begin{equation}\label{eq:repeat}
+ Q_g^{\mathrm{rep}}(S)=
+ \begin{cases}
+ \pi_g, & S=S_g^{-},\\
+ (1-\pi_g)q_g^{\mathrm{alt}}(S), & S\ne S_g^{-}.
+ \end{cases}
+\end{equation}
+A pregame logistic model supplies $\pi_g$. The alternative coefficients are fitted on 690 non-repeat calibration openings and are approximately
+\[
+ (a,\gamma,\lambda_\theta,\lambda_O)=(0.56,-0.31,0.51,2.44).
+\]
+If the previous five is unavailable or unknown, there is no repeat component; normalize the adjusted weights over all feasible fives. If only one feasible five exists, its probability is one. Do not attempt to normalize an empty alternative distribution.
+
+Before additional conditioning, \eqref{eq:repeat} preserves the repeat probability exactly. The alternative model changes who starts \emph{given a change}, not the repeat-versus-change probability.
+
+\subsection{Announced starters and numerical support}
+Let $K_g\subseteq\candidates(A_g)$ contain the fives consistent with announced starting assignments. For either opening law,
+\begin{equation}\label{eq:known}
+ Q_g^K(S)
+ =\frac{\ind\{S\in K_g\}Q_g(S)}
+ {\displaystyle\sum_{B\in K_g}Q_g(B)}.
+\end{equation}
+Apply this conditioning to the \emph{complete} opening law. In the explicit-repeat model, the announced information can change the effective probability of repetition; preserving the original $\pi_g$ after conditioning is not generally correct.
+
+Compute normalized probabilities in log space. Illegal candidates remain masked, and a singleton support is a point mass. Empty support or zero mass on every announced-compatible five is an input or model-consistency error, not a reason to admit an unavailable player.
+
+\subsection{What changes after the opening?}
+The depth component supplies no new in-game transition rule. The existing rotation model generates the continuation from the sampled starting five. A different opening can therefore change later states and predicted minutes indirectly. It does not introduce a persistent injury-replacement hierarchy based on $\theta_{ig}$.
+
+\section{Reported development results}
+\label{sec:results}
+The results below answer different questions. Standalone chart scores measure $P_D$. Opening-law scores measure the calibrated distribution $Q_g$. Historical full-game results use a different evaluation population and an earlier implementation. They should not be combined into a single unqualified improvement claim.
+
+\subsection{Standalone chart}
+On 2,375 validation team-games, the local features improve probability assignment but not exact-five accuracy.
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}Yrr@{}}
+\toprule
+Metric & Earlier chart & Local chart \\
+\midrule
+Opening negative log likelihood (nats) & 1.495 & \textbf{1.476} \\
+Most likely five exactly correct & 0.636 & 0.635 \\
+Preferred full-roster five is available & 0.433 & 0.444 \\
+Observed five equals preferred five, when available & 0.831 & 0.837 \\
+Feasible five correct when a preferred starter is missing & 0.487 & 0.473 \\
+Reported replacement-identification rate & 0.613 & 0.597 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Source: supplied depth-chart note, Section 5. The earlier chart is the 25 October version. The last four rows use each model's own preferred five, so the corresponding subsets can differ.}
+
+The loss improvement is modest. Its paired uncertainty is not supplied in the source note. The model-defined replacement subsets should not be used to infer a clean regression in replacement performance without a comparison on fixed games.
+
+The source also reports close marginal calibration across its displayed player-probability bins. For example, among 1,750 player-games in the $[0.2,0.5)$ bin, mean prediction and observed start rate are both 0.324. Such a bin check concerns individual inclusion probabilities; it does not establish calibration of exact-five probabilities or every roster subgroup.
+
+The player--team variant uses 2,319 effects. Training loss falls from 1.466 to 1.351, but validation loss is 1.482, compared with 1.476 for the shared chart. The additional effects are retained as an alternative, not as the reference.
+
+\subsection{Calibrated opening distributions}
+The opening weights are fitted on validation games before 1 February 2025 and evaluated on the 972 later validation team-games. The following comparisons are therefore later-period development evaluations, not untouched final-test results.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}Yrr@{}}
+\toprule
+Opening law & Log loss & Change Brier \\
+\midrule
+Base rotation opening, \code{v1l} & 1.680 & 0.144 \\
+Base opening with explicit repeat & 1.657 & 0.132 \\
+\code{repeat_depth} & 1.514 & 0.132 \\
+\code{repeat_depth}, no opponent term & 1.517 & 0.132 \\
+\textbf{\code{depth_joint}} & \textbf{1.482} & \textbf{0.116} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Lower is better. Change Brier is evaluated where the previous five is available, so a repeat-versus-change decision exists. All log losses use natural logarithms.}
+
+The three observed groups contain 239 voluntary changes with all previous starters available, 353 forced changes, and 380 unchanged starting fives.
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}Yrrrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{Voluntary change} & \multicolumn{2}{c}{Forced change} & \multicolumn{2}{c}{Unchanged} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Opening law & Loss & Exact & Loss & Exact & Loss & Exact \\
+\midrule
+Base & 2.479 & 0.335 & 2.500 & 0.397 & 0.415 & 0.982 \\
+Explicit repeat & 2.614 & 0.297 & 2.500 & 0.397 & 0.273 & 0.976 \\
+\code{repeat_depth} & 2.361 & 0.326 & 2.278 & 0.416 & 0.273 & 0.976 \\
+No opponent term & 2.370 & 0.331 & 2.281 & 0.408 & 0.273 & 0.976 \\
+\code{depth_joint} & 2.209 & 0.406 & 2.294 & 0.416 & 0.270 & 0.979 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{``Exact'' is the fraction of games for which the most likely complete five matches the observed five. The no-opponent row is the \code{repeat_depth} ablation.}
+
+Relative to the explicit-repeat baseline, the reported paired log-loss differences are
+\begin{align*}
+ \code{repeat_depth}:&\quad -0.143\quad[-0.168,-0.117],\\
+ \code{depth_joint}:&\quad -0.175\quad[-0.206,-0.144].
+\end{align*}
+The brackets are reported 90\% bootstrap intervals clustered by NBA game. These intervals describe the fitted development comparison; they do not account for all adaptive model selection on the validation season.
+
+The jointly calibrated opening has the best overall loss and change Brier in this comparison. It is not best in every subgroup: \code{repeat_depth} has slightly lower forced-change loss. The opponent ablation changes overall loss by only 0.003 nats. That does not establish a meaningful matchup effect.
+
+After recalibration, local and earlier charts yield almost identical later-period joint-opening losses: 1.4818 and 1.4813. Current-team signals may be especially useful early in a season or after role changes, but this aggregate comparison does not establish that subgroup benefit.
+
+\Needspace{10\baselineskip}
+\subsection{Availability and full-game diagnostics}
+An earlier availability diagnostic removed one member of the most likely five in 11,875 scenarios. The top probability gainer received about 34\% of the released starting mass. Same-position players received about 31\%, compared with 27\% without the role term and 26\% under the reported proportional reference. These are model-sensitivity summaries, not observed counterfactual replacement outcomes.
+
+A separate observational subset contains 406 games with exactly one previous starter unavailable and the other four retained. The actual replacement shared the absent player's position in about 44\% of games. Conditional on those four retained starters, the chart identified the replacement in about 44\%. The similar positional percentages across the two diagnostics do not make them estimates of the same quantity.
+
+Earlier full-game comparisons used the 25 October chart and pre-audit code. On 150 matched validation team-games, the reported player-second log-loss differences relative to \code{v1l + repeat} were
+\begin{align*}
+ \code{repeat_depth}:&\quad -0.0022\quad[-0.0043,-0.0003],\\
+ \code{depth_joint}:&\quad -0.0015\quad[-0.0039,+0.0008].
+\end{align*}
+Q3 recurrence, first exits, closing usage, and stint alternation were reported as essentially unchanged. Opening losses over all 2,345 eligible validation openings were 1.499, 1.393, and 1.358 for the baseline, repeat-depth, and joint-depth laws, respectively. That all-season opening calculation includes the calibration period and must not replace the later-period comparison above.
+
+These historical results suggest that improving the opening does not automatically repair the continuation policy. They do not certify unchanged performance after the software repairs.
+
+\section{Use, interpretation, and limits}
+\label{sec:limits}
+The forecasting sequence is simple. Construct causal player histories and the requested available roster. Compute the depth priorities and opponent terms. Obtain the checkpoint's base opening probabilities. Apply the saved opening calibration. Condition on any announced starters, then sample one complete five. Pass that five to the existing rotation generator.
+
+The chart, feature schema, opponent centering, and calibration weights belong to the same versioned bundle. A new chart changes the scale and content of the depth inputs. It should not silently inherit calibration weights fitted to another chart. The evaluator must score the same final opening distribution that the simulator samples.
+
+The source reports tests of normalized draw probabilities, extreme synthetic priorities, partial announced starters, and five-player rosters. This note describes that intended contract; it is not an independent certification of the repaired application.
+
+Three limits are especially important. First, all-available preferences rely on a roster source and potentially stale absent-player profiles. Second, local starts can reflect temporary absences of teammates rather than a permanent promotion. Third, this depth chart does not yet specify how responsibilities are redistributed after an in-game injury or foul-out.
+
+The reference is therefore a \textbf{probabilistic opening model}, not a complete replacement graph. It provides a useful starting point for the rotation simulator while leaving the continuation policy, possession process, and scoring model as separate components.
+
+\clearpage
+\appendix
+\section{Feature basis and fitted coefficients}
+\label{app:features}
+The priority basis has 11 columns. It uses a clipped logit for the long start rate, divides expected minutes by 48, and includes the local game count through its interaction with the local rate. The remaining depth coefficients describe role composition and the opponent.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.27\linewidth}Yrr@{}}
+\toprule
+Term & Basis or definition & Local & Earlier \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Player priority: $w_\theta$}}\\
+Long start rate & $\logit(s)$, with $s$ clipped to $[0.01,0.99]$ & $-0.04$ & $+0.05$ \\
+Short start rate & \code{started_short} & $+3.49$ & $+4.92$ \\
+Expected minutes & \code{minutes_long} / 48 & $+4.43$ & $+4.82$ \\
+Participation rate & \code{played_long} & $-0.13$ & $-0.48$ \\
+Return indicator & \code{return_ind} & $+0.50$ & $+0.45$ \\
+New-team indicator & \code{new_team} & $+0.26$ & $-0.04$ \\
+Previous starter & \code{prev_started} & $+1.72$ & $+2.11$ \\
+Unseen member & \code{unseen} & $0.00$ & $0.00$ \\
+Local start rate & $\ell_{ig}$ & $+2.31$ & --- \\
+Local sample-size interaction & $\ell_{ig}\min(n_{ig}^{\mathrm{local}},10)/10$ & $-1.12$ & --- \\
+Last two team starts & \code{started_last2} & $+0.69$ & --- \\
+\addlinespace
+\multicolumn{4}{@{}l}{\textit{Role composition: $w_{\mathrm{pair}}$}}\\
+Position overlap & $p_{ig}^{\top}p_{jg}$ & $-0.30$ & $-0.31$ \\
+Two big shares & $b_{ig}b_{jg}$ & $-0.65$ & $-0.62$ \\
+Two guard shares & $g_{ig}g_{jg}$ & $-0.17$ & $-0.17$ \\
+\addlinespace
+\multicolumn{4}{@{}l}{\textit{Opponent interactions: $w_{\mathrm{opp}}$}}\\
+Guard composition & $g_{ig}d_{g,1}^{\mathrm{opp}}$ & $+0.13$ & $+0.16$ \\
+Big composition & $b_{ig}d_{g,2}^{\mathrm{opp}}$ & $+0.46$ & $+0.44$ \\
+Height composition & $h_{ig}d_{g,3}^{\mathrm{opp}}$ & $+0.06$ & $+0.05$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Rounded coefficients from the source note. ``Earlier'' refers to the 25 October chart. These are partial score effects, not causal effects or probabilities. Their magnitudes are not directly comparable across differently scaled features.}
+
+The raw local columns are \code{local_rate}, \code{local_games}, and \code{started_last2}. The transformed interaction is named \code{local_rate_x_reliability} in code. Here it is called a sample-size interaction to avoid assigning it a stronger statistical meaning.
+
+The unseen flag has no variation among the reported training rows. Its likelihood coefficient is unidentified; the regularized reference fit leaves it at zero. Predictions for unseen members come from their fallback features, not learned evidence about this unseen group.
+
+Using rounded coefficients, the local contribution is
+\begin{equation}
+ \Delta\theta_{ig}^{\mathrm{local}}
+ =(2.31-1.12r_{ig})\ell_{ig}+0.69\,I_{ig}^{\mathrm{last2}}.
+\end{equation}
+The coefficient on the local rate is about 2.09 after two available local games and 1.19 after ten or more. At zero local games, $\ell_{ig}=0$, so the contribution is zero. This is an additional early-history adjustment, not monotone shrinkage toward a more reliable local estimate.
+
+\clearpage
+\section{Earlier pooling and repeat-model diagnostics}
+\label{app:earlier}
+A preliminary pooling experiment combined the entire standalone depth distribution with the base opening law:
+\begin{equation}
+ Q_g^{\mathrm{pool}}(S)
+ \propto \mu_g(S)^a P_D(S\mid A_g,C_g)^b.
+\end{equation}
+This differs from the reference \code{depth_joint} adjustment. Pooling the complete $P_D$ also transfers the standalone role-composition score. The reference transfers only its priority and opponent terms, alongside the existing base law.
+
+With weights fitted on 1,403 calibration openings and scored on 972 later openings, the earlier run reported $a\approx0.54$ and $b\approx0.56$. Losses were 1.680 for the base opening, 1.591 for the standalone chart, and 1.472 for their pool. The paired difference from the base was $-0.208$, with reported 90\% interval $[-0.236,-0.177]$. Pooling with the explicit-repeat version reduced its loss from 1.657 to 1.484.
+
+These figures establish complementarity in that reported development experiment. They should not be presented as the current local-chart result or substituted for the reference-law table in Section~\ref{sec:results}.
+
+For completeness, the earlier explicit-repeat logistic model used the following reported weights:
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}Yr@{}}
+\toprule
+Pregame feature & Coefficient \\
+\midrule
+Intercept & $+3.53$ \\
+Regular starter returning & $-3.94$ \\
+Fill-in among previous starters & $-2.12$ \\
+Log historical count of the previous five & $+1.32$ \\
+Recency feature for the previous five & $+0.31$ \\
+Returning-player feature & $-1.89$ \\
+New-arrival feature & $-0.40$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The source reports a training repeat rate of 0.70, validation change Brier of 0.127 against a 0.223 constant reference, and change AUC of 0.87. Those earlier diagnostic values concern their stated eligible-previous-five population, not necessarily the later 972-game evaluation alone. Exact transforms are part of the saved repeat-model feature schema.
+
+\clearpage
+\section{Artifacts and reproducible use}
+\label{app:implementation}
+The implementation is split across \path{features/depth.py}, \path{model/depth.py}, and \path{model/repeat.py}, relative to the \code{rotation_baseline} package. The principal saved files are:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.27\linewidth}Y@{}}
+\toprule
+Artifact & Path relative to \code{data/} \\
+\midrule
+Pregame depth state & \path{features/<tag>/depth_members.pkl} \\
+Shared chart & \path{features/<tag>/depth_model.json} \\
+Player--team alternative & \path{features/<tag>/depth_model_player_team.json} \\
+Reference opening weights & \path{models/<name>/depth_joint.json} \\
+Repeat-depth weights & \path{models/<name>/repeat_depth.json} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Historical records attach \code{depth_theta} and \code{depth_m} when a depth opening is enabled. Scheduled scripts use \code{depth_entry_from_record} and \code{local_starts_with_overlay} after the roster scenario. Both paths must use the same feature schema, cutoff, and saved opponent centering.
+
+The documented command sequence is:
+\begin{lstlisting}
+export ROTATION_FEATURES_DIR=data/features/v2t
+export ROTATION_FEATURE_SET=v1l
+python -m rotation_baseline.features.depth
+python -m rotation_baseline.model.depth fit
+python -m rotation_baseline.model.depth counterfactual
+python -m rotation_baseline.model.depth stack --name mem_v2t_v1l
+python -m rotation_baseline.model.repeat --name mem_v2t_v1l --depth
+export ROTATION_REPEAT=depth_joint
+\end{lstlisting}
+Use \code{ROTATION_REPEAT=depth} for the explicit-repeat comparator. Fitting can replace destination files. Save candidate fits separately and deploy the chart and its calibration together. Earlier versions were retained as \code{depth_model_v1.json}, \code{depth_members_v1.pkl}, and calibration files ending in \code{_chart_v1.json}.
+
+\textbf{Enumeration.} The source reports exact preferred-five enumeration up to 22 listed players. Larger listings are reduced to the 22 highest individual scores. Pair contributions mean this truncation can exclude the best full-roster five; the result must be labeled approximate.
+
+\textbf{Release checks.} Verify historical/scheduled feature parity, legal support, announced-starter conditioning, deterministic singleton support, and equality of evaluated and sampled opening probabilities. Missing required artifacts must fail explicitly. Record the checkpoint, chart, opening weights, schema, history cutoff, roster source, and software version with each forecast.
+
+\textbf{Remaining evidence.} Freeze the chosen configuration before evaluating the next chronological block, \code{test_dev}. Updated execution paths require integration checks before pre-audit rollout results are treated as current evidence. None of the reported comparisons establishes a general in-game replacement hierarchy or a causal matchup response.
+
+\medskip
+\smallnote{\textbf{Documentation trail.} Primary source: \code{depth_chart.md}. It references the three modules above, \path{docs/hierarchical_rotation_baseline.tex}, and \code{docs/build_notes.md}, Sections 5.19, 5.22, and 5.24. Coefficients and results are transcribed from that note, with separate labels for standalone fits, calibrated opening laws, and historical rollout evidence.}
+
+\end{document}

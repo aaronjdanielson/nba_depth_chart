@@ -4,19 +4,30 @@ The idea is lineup_inference's (nba_substitutions): a directed rate at which j c
 rate uses earlier games only, and it is an input to the fitted chart, which weighs it against everything else known about j.
 
 Three histories speak to who starts when i is missing: who takes i's place during games (by far the most evidence), whose place i
-takes, and who started the earlier games i missed."""
+takes, and who started the earlier games i missed.
+
+Two more inputs come from the theory in docs/theory. Pairs: two players who stand behind one another on the depth chart
+seldom start together, whoever is missing (``pair_rates``). Contexts: what the team did in its earlier games with the same
+core players available (``like_context``)."""
 from __future__ import annotations
 
 import numpy as np
 
-from nba_depth_chart.history import FEATURES, PAIR_STATS
+from nba_depth_chart.games import POSITIONS, T_REG
+from nba_depth_chart.history import FEATURES, NEAR_STEP, PAIR_STATS, nearness
 
 _F = {f: k for k, f in enumerate(FEATURES)}; _P = {p: k for k, p in enumerate(PAIR_STATS)}
 # Chance that a given player on the bench takes the place of one who goes out, by steps between their listed positions
 # (guard, guard-forward, forward, forward-center, center); every substitution of 2018-19 to 2023-24.
 LEAGUE_FILL = np.array([0.2234, 0.1592, 0.0864, 0.0367, 0.0238])
 PRIOR_OPENINGS, PRIOR_GAMES = 3.0, 3.0
-VACANCY = ["place_open", "fills_missing", "filled_by_missing", "starts_gained_missing", "starts_gained_returning"]
+VACANCY = ["place_open", "fills_missing", "filled_by_missing", "starts_gained_missing", "starts_gained_returning", "starts_like_context"]
+PAIR_HISTORY = ["depth_edge_starters", "depth_edge_other", "conflict", "lift"]    # the chart's inputs for two players of a five
+APART_S = 600.0                                 # seconds added to the time a pair could have shared: ten minutes, chosen on 2023-24
+CORE, CONTEXT_FADE, CONTEXT_PRIOR, CONTEXT_FLOOR = 8, 0.98, 1.0, 1e-4
+# The fixed numbers of the replacement, pair and context inputs: saved with a chart's weights, so that a reader need not copy them.
+CONSTANTS = dict(league_fill=LEAGUE_FILL.tolist(), prior_openings=PRIOR_OPENINGS, prior_games=PRIOR_GAMES, positions=POSITIONS, near_step=NEAR_STEP,
+                 apart_seconds=APART_S, game_seconds=T_REG, core=CORE, context_fade=CONTEXT_FADE, context_prior=CONTEXT_PRIOR, context_floor=CONTEXT_FLOOR)
 
 
 def rates(pairs: np.ndarray, roles: np.ndarray) -> dict[str, np.ndarray]:
@@ -35,7 +46,57 @@ def rates(pairs: np.ndarray, roles: np.ndarray) -> dict[str, np.ndarray]:
     return dict(fill=fill, starts_without=without, starts_gained=gained, plays_more=(s("i_more") + 1.0) / (s("compared") + 2.0))
 
 
-def vacancy_inputs(feats: np.ndarray, roles: np.ndarray, pairs: np.ndarray, available: np.ndarray) -> np.ndarray:
+def pair_rates(pairs: np.ndarray, roles: np.ndarray) -> dict[str, np.ndarray]:
+    """(m, m) symmetric arrays with a zero diagonal, for two players i and j of a team. With T the seconds they were on court
+    together, s_ij the seconds of j in games both were available, and apart_ij = 1 - T / (s_ij + APART_S), the share of j's
+    time spent without i:
+
+    depth_edge  apart_ij * fill_ij * plays_more_ij, plus the same with i and j exchanged: j is behind i on the depth chart when
+                j is seldom on court with i, takes i's place when i goes out, and plays less (docs/theory, the depth edge)
+    conflict    closeness of their positions times apart_ij + apart_ji: alike and seldom together
+    lift        log of (T + APART_S) / (E + APART_S), E the seconds together expected if each played their seconds without
+                regard to the other, s_ij * s_ji / (T_REG * games compared); positive for two who play together
+
+    A pair with no history has apart = 1, the league's fill and plays_more = 1/2: depth_edge = LEAGUE_FILL[steps], conflict = twice the
+    closeness, lift = 0."""
+    s = lambda name: pairs[..., _P[name]]                                                                                    # noqa: E731
+    r = rates(pairs, roles); together, seconds, games = s("together"), s("seconds"), s("compared")
+    apart = 1.0 - together / (seconds + APART_S); edge = apart * r["fill"] * r["plays_more"]
+    expected = np.where(games > 0, seconds * seconds.T / np.maximum(T_REG * games, 1e-9), 0.0); lift = np.log((together + APART_S) / (expected + APART_S))
+    out = dict(depth_edge=edge + edge.T, conflict=nearness(roles) * (apart + apart.T), lift=0.5 * (lift + lift.T))
+    for v in out.values():
+        np.fill_diagonal(v, 0.0)
+    return out
+
+
+def pair_inputs(feats: np.ndarray, roles: np.ndarray, pairs: np.ndarray) -> np.ndarray:
+    """(m, m, len(PAIR_HISTORY)) symmetric: the depth edge of two who both started the team's last game, the depth edge of any
+    other pair, conflict and lift. The chart sums each over the ten pairs of a five."""
+    r = pair_rates(pairs, roles); s = feats[:, _F["prev_started"]] > 0; both = np.outer(s, s)
+    return np.stack([r["depth_edge"] * both, r["depth_edge"] * ~both, r["conflict"], r["lift"]], axis=-1)
+
+
+def like_context(feats: np.ndarray, members: np.ndarray, available: np.ndarray, past: np.ndarray | None) -> np.ndarray:
+    """(m,) how much more often each player started the team's earlier games of this season that were like tonight's than they
+    started all of them.
+
+    A game's context is which of the team's core could play: the CORE listed players with the most minutes a game (long average,
+    ties to the smaller id), available tonight or not. An earlier game counts with weight exp(-d) * CONTEXT_FADE ** age: d core
+    players whose availability then differs from tonight's, age complete games since (0 for the last one); below CONTEXT_FLOOR it
+    is left out. With n the weighted games the player was available for and k those they started, the input is
+    n / (n + CONTEXT_PRIOR) * (k / n - local_rate), and zero when n is zero. ``past``: ``Row.past``."""
+    m = len(available)
+    if past is None or not len(past):
+        return np.zeros(m)
+    av = np.asarray(available, dtype=bool); core = np.lexsort((np.asarray(members), -feats[:, _F["minutes_long"]]))[:CORE]
+    there, began = past[..., 0], past[..., 1]
+    w = np.exp(-(there[:, core] != av[core]).sum(1, dtype=float)) * CONTEXT_FADE ** np.arange(len(past) - 1.0, -1.0, -1.0)
+    w = np.where(w >= CONTEXT_FLOOR, w, 0.0); k, n = w @ began, w @ there
+    return np.where(n > 0, n / (n + CONTEXT_PRIOR) * (k / np.maximum(n, 1e-12) - feats[:, _F["local_rate"]]), 0.0)
+
+
+def vacancy_inputs(feats: np.ndarray, roles: np.ndarray, pairs: np.ndarray, available: np.ndarray, members: np.ndarray | None = None,
+                   past: np.ndarray | None = None) -> np.ndarray:
     """(m, len(VACANCY)) for each player j and tonight's available set. A starter is missing if they started the team's last game
     and are not available; a player is back if they are available after missing a game (weight: their recent start rate).
 
@@ -43,9 +104,11 @@ def vacancy_inputs(feats: np.ndarray, roles: np.ndarray, pairs: np.ndarray, avai
     fills_missing           and then: log chance that j takes the place of the missing (mean over them)
     filled_by_missing       and then: log chance that the missing take j's place
     starts_gained_missing   how much more often j started without the missing (sum over them)
-    starts_gained_returning how much more often j started without those who are back: what j may now lose"""
+    starts_gained_returning how much more often j started without those who are back: what j may now lose
+    starts_like_context     how much more often j started the earlier games like tonight's (``like_context``); zero without ``past``"""
     av = np.asarray(available, dtype=bool); r = rates(pairs, roles); prev = feats[:, _F["prev_started"]] > 0
     missing = prev & ~av; n = missing.sum(); bench = (~prev & (n > 0)).astype(float); w = missing / max(n, 1)
     back = feats[:, _F["returning"]] * feats[:, _F["start_short"]] * av
     gained = r["starts_gained"].copy(); np.fill_diagonal(gained, 0.0)
-    return np.stack([bench, bench * np.log(np.maximum(w @ r["fill"], 1e-6)), bench * np.log(np.maximum(r["fill"] @ w, 1e-6)), missing @ gained, back @ gained], axis=1)
+    return np.stack([bench, bench * np.log(np.maximum(w @ r["fill"], 1e-6)), bench * np.log(np.maximum(r["fill"] @ w, 1e-6)), missing @ gained, back @ gained,
+                     like_context(feats, np.arange(len(av)) if members is None else members, av, past)], axis=1)

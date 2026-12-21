@@ -28,7 +28,10 @@ Replacement history, for ordered pairs (i out, j in), fading with every team gam
                 closeness of position (``nearness``)
     openings    as chances
     start_without, games_without    as out_start, out_games
-    start_with, games_with          games both were available, and those j started"""
+    start_with, games_with          games both were available, and those j started
+
+Game log (this team, this season): who was available and who started each earlier game with a complete rotation. It is kept
+whole, because how alike an earlier game is to tonight depends on who is available tonight (``replacement.like_context``)."""
 from __future__ import annotations
 
 import math
@@ -48,6 +51,7 @@ PAIR_STATS = list(PAIR_FADE)
 TAU_SHORT, TAU_LONG, PRIOR_GAMES = 5.0, 25.0, 3.0
 PRIOR = np.array([18.0, 0.8, 0.38])             # minutes, played, started: used until the league has any history
 PAIR_DECAY, PAIR_SEASON = np.array(list(PAIR_FADE.values())), 0.5
+NEAR_STEP = 0.7                                 # closeness of two positions falls by exp(-0.7) a step
 
 
 @dataclass
@@ -68,6 +72,7 @@ class Team:
     five: frozenset = frozenset()               # the starting five of the last complete game
     index: dict = field(default_factory=dict); pairs: np.ndarray = field(default_factory=lambda: np.zeros((0, 0, len(PAIR_STATS))))
     pair_season: int | None = None
+    log: np.ndarray = field(default_factory=lambda: np.zeros((0, 0, 2), dtype=bool))               # (complete games of this season, slots, [available, started])
 
     def slots(self, players) -> np.ndarray:
         for p in players:
@@ -75,6 +80,8 @@ class Team:
         m = len(self.index)
         if m > len(self.pairs):
             grown = np.zeros((m, m, len(PAIR_STATS))); grown[:len(self.pairs), :len(self.pairs)] = self.pairs; self.pairs = grown
+        if m > self.log.shape[1]:
+            wider = np.zeros((len(self.log), m, 2), dtype=bool); wider[:, :self.log.shape[1]] = self.log; self.log = wider
         return np.array([self.index[int(p)] for p in players], dtype=int)
 
 
@@ -102,12 +109,13 @@ class Row:
     roles: np.ndarray                           # (m, 6)
     pairs: np.ndarray                           # (m, m, len(PAIR_STATS))
     started: np.ndarray | None = None           # (m,) bool: the result, None for a game not played or not complete
+    past: np.ndarray | None = None              # (games, m, 2) bool: the team's earlier complete games of this season, oldest first: available, started
 
 
 def nearness(roles: np.ndarray) -> np.ndarray:
     """(m, m) in (0, 1]: how close two players' listed positions are (the weight of lineup_inference, per step from guard to centre)."""
     k = roles[:, :5] @ np.arange(5.0)
-    return np.exp(-0.7 * np.abs(k[:, None] - k[None, :]))
+    return np.exp(-NEAR_STEP * np.abs(k[:, None] - k[None, :]))
 
 
 def game_pairs(X: np.ndarray, available: np.ndarray, started: np.ndarray, near: np.ndarray) -> np.ndarray:
@@ -154,6 +162,12 @@ class History:
             P = P * PAIR_SEASON
         return F, self.roles(members, season), P
 
+    def past(self, team_id: int, season: int, members) -> np.ndarray:
+        """(games, m, 2) bool: in each of the team's earlier complete games of this season, oldest first, whether each of
+        ``members`` was available and whether they started. A player who was not listed for a game was not available for it."""
+        t = self.teams.setdefault(int(team_id), Team()); ix = t.slots(members)
+        return t.log[:, ix].copy() if t.season == season else np.zeros((0, len(ix), 2), dtype=bool)
+
     def roles(self, members, season: int) -> np.ndarray:
         return np.stack([self.listings.role(int(p), season) for p in members]) if len(members) else np.zeros((0, 6))
 
@@ -161,7 +175,7 @@ class History:
         """Take in a played game."""
         t = self.teams.setdefault(g.team_id, Team())
         if t.season != g.season:
-            t.season, t.available, t.starts, t.last_two = g.season, {}, {}, []
+            t.season, t.available, t.starts, t.last_two, t.log = g.season, {}, {}, [], np.zeros((0, len(t.index), 2), dtype=bool)
         for p, av, st, sec in zip(g.members.tolist(), g.available, g.started, g.seconds):
             if not av:
                 continue
@@ -184,6 +198,8 @@ class History:
             t.pair_season = g.season
             ix = t.slots(g.members); t.pairs *= PAIR_DECAY
             t.pairs[np.ix_(ix, ix)] += game_pairs(g.matrix(), g.available, g.started, nearness(self.roles(g.members, g.season)))
+            entry = np.zeros((1, t.log.shape[1], 2), dtype=bool); entry[0, ix, 0], entry[0, ix, 1] = g.available, g.started
+            t.log = np.concatenate([t.log, entry])
 
 
 def walk(games, history: History):
@@ -195,7 +211,8 @@ def walk(games, history: History):
         today = sorted(by_date[date], key=lambda g: (g.game_id, g.team_id))
         for g in today:
             F, R, P = history.before(g.team_id, g.season, g.members)
-            yield Row(g.game_id, g.team_id, g.opponent, g.season, g.date, g.members, g.available, F, R, P, g.started if g.complete else None)
+            yield Row(g.game_id, g.team_id, g.opponent, g.season, g.date, g.members, g.available, F, R, P, g.started if g.complete else None,
+                      history.past(g.team_id, g.season, g.members))
         for g in today:
             history.add(g)
             g.packed = None                                                                        # not needed again
