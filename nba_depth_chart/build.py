@@ -33,9 +33,11 @@ class Inputs:
             d = d.sort_values(list(d.columns), key=lambda c: c.astype(str)); out.append(dict(name=name, rows=len(d), sha256=hashlib.sha256(d.to_csv(index=False).encode()).hexdigest()))
         return out + [dict(name=f"standard/player_stints/NBA/{s}.parquet", sha256=file_sha256(hub.stints_path(s))) for s in sorted(self.games.season.unique().tolist())]
 
-    def walk(self) -> tuple[list[Row], History]:
-        h = History(Listings(self.seasons, self.directory))
-        return list(walk(load_games(self.games, rosters(self.box, self.inactives), hub.stints), h)), h
+    def walk(self, dnp_reason_out: bool = False, constants: dict | None = None) -> tuple[list[Row], History]:
+        """Every row, and the history after the last game. ``dnp_reason_out``: who is available, as ``games.rosters``; ``constants``:
+        the numbers of the walk. Pass the chart's own (``Chart.dnp_reason_out``, ``Chart.constants``)."""
+        h = History(Listings(self.seasons, self.directory), constants)
+        return list(walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h)), h
 
 
 def version_dir(version: str) -> Path:

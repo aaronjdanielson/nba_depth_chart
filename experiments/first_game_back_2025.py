@@ -7,7 +7,7 @@ as it is: python <this script>"""
 import sys
 from pathlib import Path
 import numpy as np
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nba_depth_chart import chart as C
 from nba_depth_chart.build import Inputs, version_dir
 from nba_depth_chart.replacement import VACANCY

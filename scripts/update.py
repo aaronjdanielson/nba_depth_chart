@@ -2,7 +2,9 @@
 """The one entry point the hub runs nightly: bring the depth chart up to every game played before today.
 
 Writes one version directory (history, current, replacements, the weights, provenance.json; and history_pairs when the chart
-in service weighs a pair's own history) into this spoke's handoff folder and last_run.json beside them. Does nothing when neither the inputs, the weights nor the code have changed. Exits 1 on failure."""
+in service weighs a pair's own history) into this spoke's handoff folder and last_run.json beside them. Who was available, and the
+numbers the games are walked with, are the chart's own (``Chart.dnp_reason_out``, ``Chart.constants``). Does nothing when neither
+the inputs, the weights nor the code have changed. Exits 1 on failure."""
 import hashlib
 import json
 import shutil
@@ -26,9 +28,10 @@ def build() -> tuple[str, bool]:
     version = f"{inputs.games.game_date.max():%Y-%m-%d}_{key}"; to = OUT / version
     if (to / provenance.FILE).exists():
         return version, False
-    rows, history = inputs.walk(); tables = {"history": history_table(chart, rows)}; tables["current"], tables["replacements"] = current_tables(chart, next_rows(history, rows))
+    rows, history = inputs.walk(chart.dnp_reason_out, chart.constants); tables = {"history": history_table(chart, rows)}
+    tables["current"], tables["replacements"] = current_tables(chart, next_rows(history, rows))
     if chart.pair_history:
-        tables["history_pairs"] = pairs_table(rows)
+        tables["history_pairs"] = pairs_table(rows, chart.constants)
     check(tables)
     tmp = OUT / f".{version}.partial"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
     for n, d in tables.items():

@@ -3,10 +3,12 @@
 The full specification, with every definition and weight, is `docs/depth_chart.pdf` (source: `docs/depth_chart.tex`). This note gives the
 law in brief, the choices behind it, and what did not help. The theory that the pair inputs come from is `docs/theory/depth_chart_theory.pdf`.
 
-Version `2026-12-20_depth_edge`, in service since 20 December 2026; before it `2026-12-19_replacement`. Beside it, `2026-12-20_recent_play`
-was fitted the same day with three more kinds of input: recent play, a starter's first game back, and how far a player stands behind the
-missing starters (below). It has been confirmed on 2024-25 and awaits the decision to put it in service. `docs/production_model.md` gives
-every learned number of the chart in service, and how it was trained.
+Version `2026-12-22_last_game`, in service since 22 December 2026; before it `2026-12-20_depth_edge` (from 20 December) and
+`2026-12-19_replacement`. To the chart of 20 December it adds recent play, a starter's first game back and how far a player stands
+behind the missing starters (below), and what the team's last game showed, shapes of the clock's inputs, terms of the whole five and
+numbers of its own ("Every remaining avenue"). It counts who was available as corrected on 21 December ("Who was available"). Fitted
+beside them: `2026-12-20_recent_play`, `2026-12-21_depth_edge_availability` and `2026-12-21_recent_play_availability`.
+`docs/production_model.md` gives every learned number of the chart in service, and how it was trained.
 
 Code: `history.py` (what is known before a game, recent play included), `replacement.py` (who replaces whom, and who stands behind
 whom), `chart.py` (the law and its fit), `tables.py` (the outputs), `describe.py` (the document of the chart in service).
@@ -89,7 +91,7 @@ any such game.
 
 ## Recent play, the first game back, and who stands behind the missing
 
-These inputs are in the chart `2026-12-20_recent_play`, which is not yet in service.
+These inputs are in the chart `2026-12-20_recent_play`, and in the chart in service, `2026-12-22_last_game`.
 
 **Recent play** (`history.History`). Take every earlier game in which the box score lists the player as available, for any team and
 whether or not the rotation is known. For the k-th of K such games let m be minutes, q plus-minus, and s the game score,
@@ -200,7 +202,7 @@ Then from the depth edge, adding at each step the input that lowered the loss mo
 The numbers of the start rate in like games (eight core players, 0.98 a game, one game of prior weight) were set once and not searched.
 
 The chosen form is in the package; `chart.fit(..., vacancy=..., pair=...)` fits any subset of its inputs. The forms that were not chosen
-are not: the scripts that compared them are kept in `docs/theory/experiments/` and run against the package as it was before
+are not: the scripts that compared them are kept in `experiments/` and run against the package as it was before
 (commit 7581c43).
 
 ### The chart of recent play: how well a player has played, returns, and the direction of the edge
@@ -275,7 +277,7 @@ With a starter missing, the chosen form lowers the loss by 0.0291 [0.0141, 0.043
   1.0927), and it would leave out a starter who moves up. The log of the mean does worse (1.0949).
 
 The constants of the new inputs (60 and 300 minutes, ten games and one game of prior weight) were set once and not searched. The
-scripts that compared the forms are kept in `docs/theory/experiments/` (`recent_play_*`) and run against the package as it was
+scripts that compared the forms are kept in `experiments/` (`recent_play_*`) and run against the package as it was
 before these inputs entered it (commit f95b05a).
 
 ## Confirmation on 2024-25
@@ -318,7 +320,8 @@ When these inputs entered the package, four things were checked:
 - The package gives the same inputs as the scripts: plus-minus, the first game back and behind the missing exactly, the game score
   to 2e-4 (the package rounds the league's rate to 0.3708). It also gives the same weights and losses on both splits.
 - Refitting the form of 20 December returns the stored weights of `2026-12-20_depth_edge` exactly.
-- With the chart in service, the changed code writes the same tables as before, value for value, and the same `chart.json` byte for byte.
+- With the chart then in service (`2026-12-20_depth_edge`), the changed code writes the same tables as before, value for value, and the
+  same `chart.json` byte for byte.
 - With the chart of recent play, a reader that has only the stored tables recomputes the stored chances on 400 team-games of a
   trial build. The largest difference is 3e-15.
 
@@ -351,6 +354,423 @@ The chart of 19 December less the plain chart:
 For that chart 2024-25 was not used to choose the form, but an earlier study of the first replacement rate on that season is what
 suggested the direction. Its chances were calibrated too: players given 50% to 70% started 63% of the time, those given 2% to 10% 4.6%.
 
+## Who was available (21 December 2026)
+
+**The error.** Until 21 December a player was out only if the official inactive list named them, or if the box score's note began
+DND, NWT or INACTIVE. The box score also marks players `DNP - Injury/Illness`, and a few `DNP` for rest, a suspension, personal
+reasons or a trade. Those players counted as available, as if the coach had chosen not to use them. In 2018-19 to 2023-24 these are 1,597
+box score rows, 116 in 2024-25 and 113 in 2025-26. The rule changes who could play in 135 of the 2,460 openings of 2023-24 (5.5%) and
+93 of 2024-25 (3.8%). Mostly it turns an injured starter into a benched one. In 2026-27 the box score marks injured players INACTIVE,
+which was always counted out: there is one such row so far.
+
+**The rule** (`games.rosters`, `dnp_reason_out`). A player with no minutes whose note begins DNP and does not name the coach's
+decision is out. These are exactly the rows the hub's `game_roster_status` marks dnp with a stated reason other than the coach's
+decision: 1,827 since 2018-19. Its 17 other dnp rows have no note and an unknown reason; they stay available, as before. Anyone who
+played is available, whatever the note.
+
+A chart keeps its rule in `chart.json` (`constants.dnp_reason_out`). A chart saved before 21 December has no such entry and counts
+every DNP as available. The tables follow the chart: with the chart then in service (20 December) the code wrote the night's build value for value.
+The plain form keeps the rule before, the rotation model's.
+
+**Chosen on 2023-24** (fitted to 2018-19 to 2022-23; `experiments/availability.py select`):
+
+| 2023-24 | as counted before | who could play corrected, same weights | refitted with the rule | refitted less same weights |
+|---|---:|---:|---:|---|
+| form of 20 December | 1.0957 | 0.9919 | 0.9735 | −0.018 [−0.022, −0.015] |
+| recent play | 1.0708 | 0.9675 | 0.9487 | −0.019 [−0.023, −0.015] |
+
+- **Most of the drop is measurement.** About 0.10 of the loss reported for 2023-24 came from the labels (0.055 on 2024-25, below).
+  In the 135 openings the rule changes, the loss falls from 3.20 to 1.46 with the same weights (recent play).
+- **The refit gains where the five is unchanged** (0.188 to 0.156 with recent play; 0.198 to 0.167 with the form of 20 December). The
+  miscounted injuries had taught the chart that starters are benched more often than they are. Elsewhere it changes little: with
+  a starter missing 1.836 to 1.828, and with all five there and the five changed 1.870 to 1.870.
+- **Five right:** 73.8% as counted before, 75.0% corrected, 75.4% refitted (recent play).
+- **The weights that move most** (recent play): `minutes_short_48` +7.51 to +9.34, `minutes_long_48` −2.37 to −3.31,
+  `depth_edge_starters` −0.10 to −0.60, `first_game_back` +1.09 to +1.46, `depth_edge_other` −2.74 to −3.09, `start_short` +0.29 to
+  −0.04. With the injured counted out, the chart leans more on recent minutes and the depth edge.
+
+**Confirmed on 2024-25** (fitted to 2018-19 to 2023-24 by `scripts/fit.py`; `availability.py confirm`):
+
+| 2024-25 | as counted before | corrected, same weights | refitted with the rule | refitted less same weights |
+|---|---:|---:|---:|---|
+| form of 20 December | 1.2836 | 1.2285 | 1.2208 | −0.008 [−0.012, −0.004] |
+| recent play | 1.2490 | 1.1940 | 1.1833 | −0.011 [−0.015, −0.006] |
+
+The refitted charts are `2026-12-21_depth_edge_availability` and `2026-12-21_recent_play_availability`.
+
+- **The gain is smaller than on 2023-24, and comes from the unchanged fives alone.** For recent play, refitted less the same weights:
+  with a starter missing +0.009, all five there and the five changed +0.009, unchanged −0.034. With the form of 20 December: +0.016,
+  +0.011 and −0.033. On 2024-25 the refit gives up a little where the five changes, for more where it does not. On 2023-24 it gave up
+  at most 0.004 there.
+- **Five right** does not move: +0.0 points [−0.3, +0.4] (recent play), −0.1 [−0.4, +0.3] (form of 20 December).
+- **Who could play corrected, every chart** (log loss; five right):
+
+  | plain | 19 December | 20 December | recent play | 20 December, refitted | recent play, refitted |
+  |---:|---:|---:|---:|---:|---:|
+  | 1.427; 64.7% | 1.318; 67.2% | 1.229; 69.6% | 1.194; 69.8% | 1.221; 69.5% | **1.183**; 69.8% |
+
+- **Recent play, refitted, less the chart of 20 December:** −0.045 [−0.053, −0.037], with both scored on who could play.
+- **The earlier choices hold** with who could play corrected:
+  - recent play less 20 December, both refitted: −0.037 [−0.045, −0.030], against −0.035 as counted before;
+  - 20 December less 19 December: −0.090 [−0.105, −0.075], against −0.092;
+  - 19 December less plain: −0.109 [−0.128, −0.091], against −0.104.
+
+2024-25 has now confirmed three forms and this correction. The correction was fixed on 2023-24 before 2024-25 was scored.
+
+Checked when the rule entered the package:
+
+- With the rule before, the forms of `scripts/fit.py` return the stored weights of `2026-12-19_plain`, `2026-12-20_depth_edge` and
+  `2026-12-20_recent_play` exactly, and their scores on 2024-25.
+- `availability.py`, which uses the package's rule, gives the figures of the test that found the error to the last digit. That test
+  relabelled the box score in a scratch copy.
+- With the chart then in service (20 December), the changed code writes the tables of the night's build (`2026-12-20_38ee41a9f5af`) value for value,
+  and the same `chart.json` byte for byte.
+
+**The rotation model's count.** The rotation model's reader requires the spoke's available players in each game to be its own
+(`spoke_chart.attach_history`). On 21 December the rotation model counted availability with the rule before. On 22 December its
+session reported that it is moving to the corrected rule. The columns stay those of the form: `2026-12-21_depth_edge_availability`
+writes the columns of the chart of 20 December, with other values. `2026-12-21_recent_play_availability` adds the columns of recent
+play, which the hub declared on 22 December.
+
+## Every remaining avenue (22 December 2026)
+
+On 21 and 22 December every input not yet tried was tested against the chart of recent play with who could play corrected (the form of
+`2026-12-21_recent_play_availability`). The split was the one above: fit to 2018-19 to 2022-23, score 2023-24, and score 2024-25 once to
+confirm. The scripts import the package and do not change it. The form they chose was then put in the package and fitted as
+`2026-12-22_last_game` (the end of this section).
+
+Every difference below is in log loss on the 2,460 openings of 2023-24, with its 90% interval from resampling games (2000 draws, seed 0);
+a negative difference is a gain. The base scores 0.9487: 1.8284 with a starter missing (682 openings), 1.8699 with all five there and the
+five changed (472), and 0.1564 with the five unchanged (1,306). Its most likely five is right 75.4% of the time. The run names (F1, Q2,
+J3, ...) are those of the scripts.
+
+**Where the loss lies.** The loss of the five that started splits exactly in three (`changes.py`): how many of the last game's starters
+who can play the coach leaves out, which of them, and who comes in. For the base these are 36%, 13% and 50% of the loss.
+
+- With all five there the base gives 70.8% to keeping the five, and coaches kept it 73.0% of the time. With two starters missing it
+  gives 15.4% to leaving out one more, and coaches did so 8.1% of the time (86 openings).
+- With one starter missing and the other four starting again (442 openings), the form Q2 below names the player who took the place
+  62.2% of the time. When it did not, that player had played fewer minutes than its choice (17.0 a game against 22.0, and fewer in
+  71.9% of those openings), had started less often this season (12.9% against 27.2%), and was further from the missing starter's
+  listed position (1.09 steps against 0.84). Coaches reach deeper on the bench than the chart expects.
+
+**The screen.** Each signal was first added to the base with one weight of its own, the base's weights held fixed (`signals.py`).
+These lowered the loss:
+
+| signal | change [90%] |
+|---|---|
+| a reserve who started the last game's second half, and a starter who did not | −0.0117 [−0.0176, −0.0061] |
+| the last game's minutes against the player's long average, starters and reserves | −0.0090 [−0.0122, −0.0058] |
+| the last game's margin, for its starters | −0.0071 [−0.0116, −0.0025] |
+| games won in a row, for the last game's starters | −0.0066 [−0.0090, −0.0039] |
+| the five's height against that of the last game's five | −0.0041 [−0.0071, −0.0008] |
+| starts in a row, for the last game's starters | −0.0030 [−0.0044, −0.0015] |
+| the five's guards and bigs against the last five's | −0.0026 [−0.0049, −0.0004] |
+| the five started earlier this season (log of the count) | −0.0025 [−0.0037, −0.0013] |
+| the five keeps every starter of the last game who can play | −0.0018 [−0.0025, −0.0010] |
+| a starter missing: the first reserve, times the team's habit of starting the first reserve | −0.0016 [−0.0028, −0.0005] |
+| pairs of the five who started together this season | −0.0009 [−0.0014, −0.0004] |
+
+The others moved the loss by 0.0012 or less, most with intervals across zero:
+- other forms of the five's history: its share of the games all five could play (−0.0010 [−0.0018, −0.0001]), and the same for fives
+  other than the last game's;
+- two or more changes;
+- who was on court at the end of the last game;
+- the first reserve alone, or when the starter is out for rest or illness;
+- the injury report's questionable, doubtful and probable;
+- a loss, or losses in a row;
+- the second of two games on consecutive nights (−0.0005 [−0.0009, −0.0000]);
+- games in a row with the same five;
+- the team's habit of keeping its five;
+- late in the season, for any team or a losing one;
+- young players;
+- who started the last meeting with tonight's opponent;
+- a lottery pick of the last two drafts.
+
+Two signals made the loss worse, by +0.0014 [+0.0002, +0.0027] each: being listed available on the injury report, and being listed
+after a return.
+
+**Round 1: the last game.** The signals that helped became inputs of the chart, every weight fitted together as `chart.fit` does
+(`fit.py`). For each available player, from the team's last game (the second half and the minutes from its last game whose rotation is
+complete):
+
+- `promoted_half`: did not start it, and was on court when its second half began;
+- `pulled_half`: started it, and was not on court when its second half began;
+- `minutes_starter`, `minutes_reserve`: its minutes less the player's long average, over ten, for those who did and did not start it;
+- `margin_starter`: the team's margin in it, held to ±30, over ten, for those who started it;
+- `streak_starter`: games won in a row, up to six, over three, for those who started it;
+- `start_run`: log(1 + starts in a row, over the games the player could play), for those who started it.
+
+And for each five:
+
+- `height`: minus the square of the five's height less that of the last game's five with its missing starters (the scaled heights of
+  the opponent terms, summed over the five); zero when the last five is not known;
+- `makeup`: the same for its guards and for its bigs, added;
+- `memory`: log(1 + the times this five started earlier this season).
+
+The case columns and five right are differences from the base as well:
+
+| run | added to the base | log loss | change [90%] | a starter missing | all there, five changed | unchanged | five right, points |
+|---|---|---:|---|---:|---:|---:|---:|
+| F1 | the second half | 0.9353 | −0.0134 [−0.0196, −0.0075] | −0.0268 | −0.0184 | −0.0047 | +0.37 |
+| F2 | the minutes | 0.9404 | −0.0083 [−0.0130, −0.0036] | −0.0293 | −0.0044 | +0.0013 | +0.12 |
+| F3 | the margin | 0.9404 | −0.0083 [−0.0129, −0.0036] | +0.0003 | −0.0388 | −0.0018 | −0.04 |
+| F4 | the streak | 0.9420 | −0.0068 [−0.0100, −0.0035] | −0.0047 | −0.0250 | −0.0012 | +0.08 |
+| F5 | starts in a row | 0.9383 | −0.0104 [−0.0144, −0.0063] | −0.0177 | −0.0180 | −0.0039 | +0.16 |
+| F6 | the height | 0.9458 | −0.0029 [−0.0065, +0.0008] | −0.0076 | −0.0054 | +0.0004 | −0.08 |
+| F7 | the make-up | 0.9475 | −0.0012 [−0.0038, +0.0013] | −0.0007 | −0.0045 | −0.0003 | −0.12 |
+| F8 | all seven | 0.9095 | −0.0392 [−0.0490, −0.0293] | −0.0686 | −0.0806 | −0.0088 | +0.49 |
+| F9 | all seven, and memory | 0.9066 | −0.0421 [−0.0520, −0.0321] | −0.0701 | −0.0835 | −0.0125 | +0.69 |
+| F10 | all seven, and who was on court at the end | 0.9093 | −0.0394 [−0.0492, −0.0296] | −0.0692 | −0.0813 | −0.0087 | +0.49 |
+
+Each of the seven, taken out of F8, raises the loss by:
+
+| taken out | raises the loss by [90%] |
+|---|---|
+| starts in a row | 0.0094 [0.0051, 0.0135] |
+| the second half | 0.0090 [0.0043, 0.0137] |
+| the minutes | 0.0046 [0.0010, 0.0085] |
+| the margin | 0.0020 [−0.0011, 0.0049] |
+| the height | 0.0019 [−0.0008, 0.0044] |
+| the streak | 0.0004 [0.0000, 0.0009] |
+| the make-up | 0.0004 [−0.0012, 0.0023] |
+
+- The streak and the make-up were left out. The other five (P1) lower the loss by 0.0383 [0.0287, 0.0480].
+- Memory lowers it by a further 0.0029 [0.0014, 0.0045] (P2: 0.9075).
+- Splitting the second half and the reserves' minutes by whether a place is open changes nothing (+0.0004 [−0.0000, +0.0009] beside P1).
+
+**Round 2: the shape of the chart's own inputs.** The chart's inputs enter its score in straight lines. Squares, bends (max(0, x − k))
+and products were added beside P1 and then beside P2:
+
+| run | added | beside | change [90%] |
+|---|---|---|---|
+| N1 | squares of the start and minutes rates, long and short | P1 | −0.0014 [−0.0035, +0.0008] |
+| N2 | started the last game, times the short start rate, the short minutes, the long start rate and this season's start rate | P1 | +0.0002 [−0.0020, +0.0023] |
+| N3 | back from an absence, times the long start rate and the short minutes; new to the team, times the long minutes | P1 | −0.0111 [−0.0157, −0.0066] |
+| N4 | bends in the long start rate (at log-odds −2, 0 and 2) and in the long minutes (at 12 and 24 a game) | P1 | −0.0102 [−0.0147, −0.0057] |
+| Q1 | the products of N3 | P2 | −0.0109 [−0.0154, −0.0063] |
+| Q2 | the products of N3 and the bends of N4 | P2 | −0.0183 [−0.0241, −0.0125] |
+| Q3 | Q2's, and bends in the short start rate (0.3, 0.7), the short minutes (12, 24) and this season's start rate (0.3, 0.7) | P2 | −0.0211 [−0.0274, −0.0147] |
+| Q4 | Q2's, and six more products with a return or a new team | P2 | −0.0211 [−0.0273, −0.0150] |
+| Q5 | Q2's, and those of Q3 and Q4 | P2 | −0.0242 [−0.0307, −0.0176] |
+
+- **Q2 was kept** (0.8891). In it:
+  - a player back from an absence is judged more by the short minutes (+6.3 on the product);
+  - a player new to the team is judged more by the long minutes (+5.2);
+  - the long start rate counts more above log-odds 2 (+1.6 on the bend);
+  - the long minutes count more above 24 a game (+2.4 on the bend).
+- **Q3 to Q5** gain 0.003 to 0.006 more, for six to twelve more weights. Several of those weights are large and of opposite sign, so
+  they trade off against each other. In Q5: −6.8 on the bend in the short minutes at 12, −7.8 on a new player's short minutes, and
+  +11.0 on a new player's long minutes. They were tried again at the end (Z1, Z2).
+- **N4** stopped at the solver's 500 steps before it converged. Q2 converged.
+
+**Round 3: everything else, beside Q2.** Each run started from Q2's weights. The hub has no coach of a past game (below), so the
+habits (H1 to H4, C2) are the team's own, learned from its earlier games. They fade by 0.9 a game, are pulled toward the league's by
+three games, and carry half their weight into a new season.
+- H1 tests the author's observation that some coaches start a player who seldom plays when a starter is out, to keep the second unit
+  together (the theory's open item).
+- H2 and H3 test that some coaches play fewer players, or longer stints.
+
+| run | added to Q2 | change [90%] |
+|---|---|---|
+| K1 | pairs of the five who both started the last game | −0.0013 [−0.0029, +0.0004] |
+| K2 | the five keeps every starter of the last game who can play | −0.0011 [−0.0023, +0.0000] |
+| K3 | the five leaves out two or more of them | −0.0008 [−0.0017, +0.0001] |
+| K4 | K1, and K1 again when a starter is missing | −0.0015 [−0.0032, +0.0002] |
+| L1 | the last game's game score less what the short rate gives for its minutes, starters and reserves | −0.0017 [−0.0032, −0.0001] |
+| L2 | the last game's plus-minus, starters and reserves | −0.0003 [−0.0015, +0.0009] |
+| L3 | both | −0.0019 [−0.0038, −0.0001] |
+| H1 | the team's habit, a starter missing, of starting its first reserve, one third or deeper on the bench, or one lower on it | −0.0011 [−0.0023, +0.0000] |
+| H2 | how many players the team gives ten minutes or more, against the league, times the start and minutes rates and the last game's start | −0.0005 [−0.0013, +0.0002] |
+| H3 | the team's mean stint and its starters' share of minutes, against the league, times the same | +0.0004 [−0.0001, +0.0010] |
+| H4 | all three | −0.0013 [−0.0029, +0.0002] |
+| C1 | the five's make-up: eleven classes by its guards (G, G-F) and bigs (F-C, C); the base is two guards and one big | −0.0032 [−0.0054, −0.0009] |
+| C2 | the team's habit of starting guards and bigs | +0.0010 [−0.0017, +0.0038] |
+| C3 | both | −0.0051 [−0.0090, −0.0014] |
+| M1 | pairs that started together this season, in place of memory | +0.0026 [+0.0011, +0.0040] |
+| M2 | the same, beside memory | +0.0003 [−0.0001, +0.0007] |
+| W1, W2 | older seasons weighted 0.8 or 0.6 a season | +0.0000 [−0.0011, +0.0011]; +0.0015 [−0.0008, +0.0038] |
+| R1, R2 | a ridge of 3 or 30 in place of 0.01 | +0.0053 [+0.0028, +0.0077]; +0.0217 [+0.0164, +0.0273] |
+
+- **The make-up classes (C1) were kept.** Beside them the team's habit of guards and bigs lowers the loss by a further 0.0019
+  [−0.0052, +0.0012], all of it where the five changes with everyone there, and five right falls by 0.37 points. It was left out with
+  the other habits.
+- **The last game's game score (L1) was left out.** It lowers the loss a little, but its weight for reserves is negative (−0.18): a
+  reserve who played well would start less often, against what recent play says.
+
+**Round 4: the fixed numbers.** Each was changed alone: the games were walked again, the openings remade, and Q2's inputs refitted from
+Q2's weights (`tune.py`). Intervals are given where the change reached 0.0005:
+
+| fixed number | in the package | tried: change [90%] |
+|---|---|---|
+| time constant of the short averages, games (`history.TAU_SHORT`) | 5 | 2: −0.0037 [−0.0067, −0.0007]; 3: −0.0031 [−0.0049, −0.0014]; 8: +0.0040 [+0.0025, +0.0055] |
+| time constant of the long averages, games (`TAU_LONG`) | 25 | 15: +0.0002; 40: +0.0002 |
+| prior weight of a player's averages, games (`history.PRIOR_GAMES`) | 3 | 0.5: −0.0006 [−0.0023, +0.0011]; 1: −0.0009 [−0.0022, +0.0003]; 8: +0.0097 [+0.0066, +0.0129] |
+| slow fade of the pair counts (`SLOW`, for the pair counts only) | 0.97 | 0.93: −0.0025 [−0.0043, −0.0007]; 0.95: −0.0012 [−0.0022, −0.0002]; 0.985: +0.0010 [−0.0000, +0.0020] |
+| fast fade of the pair counts (`FAST`) | 0.90 | 0.85: +0.0001; 0.94: +0.0008 [−0.0005, +0.0022] |
+| pair counts carried into a new season (`PAIR_SEASON`) | 0.5 | 0.25: −0.0000; 0.8: +0.0004 |
+| closeness of two listed positions, per step (`NEAR_STEP`) | 0.7 | 0.2: −0.0027 [−0.0049, −0.0005]; 0.4: −0.0021 [−0.0032, −0.0011]; 1.2: +0.0031 [+0.0020, +0.0043] |
+| prior minutes of the game score rate (`GAME_SCORE_MINUTES`) | 60 | 25: +0.0000; 150: −0.0001 |
+| prior minutes of the plus-minus rate (`PLUS_MINUS_MINUTES`) | 300 | 120: −0.0000; 750: −0.0001 |
+| prior openings of a fill rate (`PRIOR_OPENINGS`) | 3 | 1: +0.0004; 8: +0.0001 |
+| prior games of the start rates with and without a player (`replacement.PRIOR_GAMES`) | 3 | 0.5: −0.0011 [−0.0020, −0.0001]; 1: −0.0009 [−0.0015, −0.0003]; 8: +0.0012 [+0.0006, +0.0017] |
+| seconds added to the time a pair could have shared (`APART_S`) | 600 | 150: −0.0032 [−0.0047, −0.0016]; 300: −0.0016 [−0.0024, −0.0008]; 1200: +0.0018 [+0.0009, +0.0027] |
+| core players of the like games (`CORE`) | 8 | 6: −0.0006 [−0.0020, +0.0007]; 10: +0.0002 |
+| fade of the like games (`CONTEXT_FADE`) | 0.98 | 0.95: −0.0004; 1: +0.0001 |
+| prior of the like games (`CONTEXT_PRIOR`) | 1 | 0.3: −0.0003; 3: +0.0005 [−0.0001, +0.0011] |
+| games before an absence (`BACK_GAMES`) | 10 | 3: −0.0020 [−0.0036, −0.0003]; 5: −0.0011 [−0.0021, −0.0002]; 20: +0.0002 |
+| prior of the first game back (`BACK_PRIOR`) | 1 | 0.3: +0.0000; 3: −0.0000 |
+
+Then together, beside Q2:
+
+| run | short averages | closeness | seconds | slow fade | games before an absence | player prior | prior with and without | like-games fade | change [90%] |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| J1 | 3 | 0.4 | 300 | 0.95 | 5 | 1 | 1 | 0.95 | −0.0100 [−0.0131, −0.0071] |
+| J2 | 2 | 0.4 | 150 | 0.95 | 3 | 1 | 0.5 | 0.95 | −0.0122 [−0.0163, −0.0081] |
+| J3 | 2 | 0.2 | 150 | 0.93 | 3 | 1 | 0.5 | 0.95 | −0.0138 [−0.0186, −0.0093] |
+
+- **J3 was kept** (0.8753).
+- **A step further** (J4: 1.5, 0.1, 75, 0.90, 2, 1, 0.25, 0.95) gains −0.0014 [−0.0032, +0.0004] beside J3, and fits the earlier
+  seasons worse (+0.0008 in the penalised loss).
+- **J3 with short averages of 1.5** (J5) changes the loss by +0.0005 [−0.0003, +0.0012].
+- **Chosen on 2023-24 alone.** Some of these numbers lower the loss on 2023-24 while the fit to the earlier seasons gets a little worse:
+  the closeness at 0.2 (+0.0006), the slow fade at 0.93 (+0.0002). They were picked among some fifty runs, so the gain on 2023-24 is
+  biased upward, and 2024-25 gives the fair measure.
+
+**The chosen form (Z3)**: Q2's inputs, the make-up classes of C1, and the fixed numbers of J3. Beside it, Q5's inputs with J3's numbers
+(Z1), and with the classes as well (Z2). Against the base:
+
+| run | log loss | change [90%] | a starter missing | all there, five changed | unchanged | five right, points |
+|---|---:|---|---:|---:|---:|---:|
+| Z3, chosen | 0.8712 | −0.0776 [−0.0900, −0.0649] | −0.1455 | −0.1364 | −0.0208 | +1.42 |
+| Z1 | 0.8739 | −0.0748 [−0.0871, −0.0624] | −0.1468 | −0.1185 | −0.0215 | +1.10 |
+| Z2 | 0.8695 | −0.0792 [−0.0917, −0.0665] | −0.1530 | −0.1315 | −0.0218 | +1.26 |
+
+Against Z3, Z2 changes the loss by −0.0017 [−0.0042, +0.0009] for twelve more weights, so Z3 was chosen. Z3 lowers the loss by 0.0041
+[0.0018, 0.0066] against J3 (the same without the classes), and by 0.0180 [0.0130, 0.0235] against Q2.
+
+Where Z3 gains most on the base:
+
+| openings | base | Z3 |
+|---|---:|---:|
+| a team's first ten games | 0.986 | 0.870 |
+| a starter back from an absence (543) | 1.419 | 1.285 |
+| a starter new to the team (23) | 3.351 | 2.764 |
+| one starter of the last game missing (560) | 1.684 | 1.527 |
+
+Its weights for the last game, fitted to 2018-19 to 2022-23:
+
+| input | weight |
+|---|---:|
+| a reserve who started the second half (`promoted_half`) | +0.95: the odds of every five with them 2.6 times |
+| a starter who did not (`pulled_half`) | −1.06: 0.35 times |
+| ten minutes above the long average, starter | +0.35 |
+| ten minutes above the long average, reserve | +0.19 |
+| ten points of the last margin, for its starters | +0.28 |
+| starts in a row, on the log scale | +0.43 |
+
+The five's memory weighs +0.13 on the log scale, and its height +0.09 on the square.
+
+**Confirmed on 2024-25.** Fitted to 2018-19 to 2023-24 (`confirm.py`, `confirm_compare.py`). Before 2024-25 was scored, the script
+reproduced two figures:
+- Z3 on 2023-24: 0.871155, one step from its weights;
+- the corrected chart of recent play on 2024-25: 1.183275, as `scripts/fit.py` fitted it.
+
+The season was then scored once:
+
+| 2024-25 | corrected recent play | chosen form | change [90%] |
+|---|---:|---:|---|
+| log loss, all (2,460) | 1.1833 | 1.1016 | −0.0817 [−0.0966, −0.0674] |
+| a starter missing (777) | 2.0988 | 1.9569 | −0.1419 |
+| all there, five changed (552) | 1.9545 | 1.8300 | −0.1245 |
+| all there, unchanged (1,131) | 0.1779 | 0.1585 | −0.0194 |
+| five right | 69.8% | 70.8% | +1.1 points [+0.3, +1.8] |
+| geometric-mean chance of the five that started | 30.6% | 33.2% | |
+
+- **The gain holds** on the season not used to choose the form: 0.082 there, against 0.078 on 2023-24.
+- **The case counts differ** from the earlier tables (758, 571 and 1,131): with who could play corrected, 19 openings move from all
+  there to a starter missing.
+
+Every chart on 2024-25, with who could play corrected (log loss; five right):
+
+| plain | 19 December | 20 December | recent play | recent play, refitted with the rule | chosen form |
+|---:|---:|---:|---:|---:|---:|
+| 1.427; 64.7% | 1.318; 67.2% | 1.229; 69.6% | 1.194; 69.8% | 1.183; 69.8% | **1.102**; 70.8% |
+
+2024-25 has now confirmed four forms and the correction of who could play. Each was fixed before it was scored. 2025-26 has not been
+scored.
+
+**Left out**, with the figures above:
+- **Round 1:** the streak and the make-up against the last five, who was on court at the end of the last game, and the splits by an
+  open place.
+- **Round 2:** the squares, the products with the last game's start, and twelve more bends and products (Q5, and Z2 against Z3).
+- **Round 3:** terms for how many starters the coach changes, the last game's own game score and plus-minus, the team's habits, and
+  pairs that started together. Also older seasons weighted less, and a stronger ridge.
+- **Round 4:** the other fixed numbers stay; at the values tried they gained 0.0006 or less.
+
+**Coaches, the pregame lineups and the availability spoke.**
+
+- **Coaches.** The author asked whether the coach, and how deep a coach goes, should enter the chart. The hub was asked whether
+  nba_api gives the coach of each past game.
+  - It does not. Its team roster lists, for a past season, a staff from a later date. In the hub's examples, New York 2019-20 and
+    Cleveland 2018-19 list the next season's coach.
+  - No endpoint gives the coach of a game.
+  - From 2026-27 the hub's nightly run keeps the staff, so changes can be seen from now on. A dated record of the past would need a
+    new table in the hub.
+
+  The team's own habits stood in for the coach (round 3) and did not help.
+- **Pregame lineups.** The hub's `lineups_pregame` holds snapshots taken before the game only from 19 December 2026. Earlier rows were
+  filled in afterwards and cannot serve as forecasts. In the 28 team-games of 19 and 20 December:
+  - the first expected five came about nine hours before tip-off and was the five that started half of the time (4.39 of its five
+    started, on average);
+  - it changed 0.75 times a game;
+  - the inactive list was confirmed about 55 minutes before tip-off;
+  - the starters were confirmed about 20 minutes before (15 to 75), and were then right every time (24 team-games).
+
+  It cannot enter the chart's fit: no season before 2026-27 has it. It is for a reader on the night. The confirmed inactive list says
+  who is available, and once the starters are confirmed the chart is not needed for that game.
+- **The availability spoke** (`player_availability`) classifies the games a player has already missed. It does not say before a game
+  who will be available, so it cannot yet supply that night's availability.
+
+**In the package (22 December 2026).** The chosen form is `scripts/fit.py`'s default form, `last_game`, fitted as
+`2026-12-22_last_game` and put in service the same day, on the user's decision.
+- **The last game's inputs** are features of the walk (`history.py`), stored in `history` and `current`: `promoted_half`,
+  `pulled_half`, `minutes_starter`, `minutes_reserve`, `margin_starter` and `start_run`, before the tenths, the bound and the
+  logarithm. The second half and the minutes come from the stints the spoke already reads. The margin comes from `HOME_PTS` and
+  `AWAY_PTS` of `games`, a new read declared in `spoke.toml`.
+- **The shapes** are made from stored features (`chart.priority_inputs`): 28 priority inputs in all.
+- **The terms of the whole five** (`chart.five_inputs`, under `five` in `chart.json`) have no column. A reader computes them from
+  `position`, `height_in`, `prev_started` and the fives that started the team's earlier rows of the season.
+- **Each chart keeps its own numbers** under `constants`, those of `history.py` as well as of `replacement.py`, and the code computes a
+  chart's inputs with them. A chart lacking a number was fitted with the code's value. `Chart.load` refuses a number the code does not
+  know, and another value of one that describes the data (`replacement.FIXED`).
+- From zero the solver needs more than 500 steps, so the form is allowed 20,000. It converged in 681.
+
+The checks, all passed:
+
+| check | result |
+|---|---|
+| 2024-25, fitted to 2018-19 to 2023-24 (`scripts/fit.py`) | 1.1016, five right 70.8%, each case as the search's to the fourth decimal; weights within 0.0005 of the search's |
+| 2023-24, fitted to 2018-19 to 2022-23 | 0.871155, five right 76.83%, as the search |
+| the six stored charts, refitted with the code | the same weights, to the last digit |
+| the chart then in service (20 December), the nightly build | the same tables, value for value, as the build of 21 December |
+| a build with `2026-12-22_last_game`, in scratch | complete; the chances of each team-game add up to five; 1,827 rows change from available to out |
+
+**The promotion** (22 December 2026, the user's decision). Before it:
+- the recent-play sums skip a box line whose minutes are outside 0 to 70 (`games.MAX_MINUTES`, promised to the hub on 20
+  December). None of the 257,756 lines the spoke reads is, so no table changed;
+- the hub declared the new columns of `history` and `current`, optional so that a build after a rollback still imports. Its own
+  schema check passes on a build with the chart;
+- the rotation model's session reported that its reader computes the shapes, the terms of the five and the inputs with the
+  chart's numbers, and reproduces a trial build's chances to 1e-14. Its release in service, fitted on `2026-12-20_depth_edge`,
+  refuses the builds of this chart until its law is refitted on the first one the hub stores.
+
+After it, the nightly run, made in scratch as the hub runs it, wrote the trial build's tables value for value. Rollback:
+`scripts/promote.py 2026-12-20_depth_edge "<reason>"`, only on the user's word.
+
+The scripts are kept in `experiments/avenues/`. `rounds.sh` runs them in order, with the run names of the tables. They run against the
+package as it stood during the search: commit 539151c with the availability rule of 21 December (`experiments/package_21_december.patch`).
+
 ## Outputs
 
 One directory per build, `<last game date>_<hash of inputs, weights and code>`, in the hub's handoff folder.
@@ -361,7 +781,7 @@ One directory per build, `<last game date>_<hash of inputs, weights and code>`, 
 | `history_pairs.parquet` | game_id, team_id, person_id_a, person_id_b | the four pair inputs (`depth_edge_starters`, `depth_edge_other`, `conflict`, `lift`) of every pair of available players, before the game; `person_id_a` is the smaller id |
 | `current.parquet` | team_id, person_id | the same as `history` before each team's next game: `p_start` with the last game's available players, `p_start_all_available` with the whole list |
 | `replacements.parquet` | team_id, out_person_id, in_person_id | `fill`, `starts_without`, `starts_gained`, `plays_more`, `depth_edge`, `conflict`, `lift`, the sums behind them, and j's chance to start with and without i |
-| `chart.json` | | the weights, and the fixed numbers of the formulas (`constants`) |
+| `chart.json` | | the weights, the fixed numbers of the formulas, and who counted as available (`constants`) |
 
 In `current` and `replacements` the opponent's terms are left out.
 
@@ -369,18 +789,25 @@ The files follow the chart. With a chart fitted before an input existed, a build
 
 - With `2026-12-19_replacement` in service there is no `history_pairs.parquet`, no `starts_like_context`, and no `depth_edge`,
   `conflict` or `lift`.
-- With `2026-12-20_depth_edge` in service, the chart now in use, there is no `game_score_short`, `plus_minus_long` or
+- With `2026-12-20_depth_edge` in service (20 to 22 December) there is no `game_score_short`, `plus_minus_long` or
   `plus_minus_short` (in `history` and `current`). There is also no `first_game_back` or `behind_missing` (in `history`).
+- Who was available follows the chart as well. With a chart whose `dnp_reason_out` is true, a DNP for a reason other than the coach's
+  decision is out in every table: in `available` and in everything computed from it. The columns are those of the chart's form.
+- With `2026-12-22_last_game`, in service since 22 December, `history` and `current` have the columns of recent play and the six of
+  the last game, and `history` has
+  `first_game_back` and `behind_missing`. Its vacancy and pair inputs and the edges of `replacements` are computed with its own numbers.
 
-`Chart.load` accepts such a chart: its priority, vacancy and pair names are leading parts of the code's, with at least the eleven
-inputs of the clocks. It refuses any other difference of names or constants.
+`Chart.load` accepts such a chart: its priority, vacancy, pair and five names are leading parts of the code's, with at least the eleven
+inputs of the clocks. It refuses any other difference of names. It takes the chart's own numbers, and the code's for any the chart
+lacks; it refuses a number the code does not know, and another value of one in `replacement.FIXED`. `dnp_reason_out` may be true or
+false.
 
 A reader recomputes the stored chances from these files alone.
 
 - **For a played game:** its rows of `history` and `history_pairs`, and the weights.
 - **For any set of available players before a team's next game:** `current`, `replacements` and the weights. Add the team's rows of
   `history` for the season with `started` not null: these are the earlier games that `starts_like_context` compares with tonight,
-  and from which `first_game_back` is counted. `behind_missing` needs the one-way edge apart_ij · fill_ij · plays_more_ij, from
+  from which `first_game_back` is counted, and whose starting fives give the terms of the whole five. `behind_missing` needs the one-way edge apart_ij · fill_ij · plays_more_ij, from
   `together`, `seconds`, `fill` and `plays_more` in `replacements`.
 
 `docs/production_model.md` gives the chart in service: every learned number to the last digit, the fixed numbers, how it was

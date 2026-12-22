@@ -16,6 +16,9 @@ HEIGHT_IN = (78.2, 3.3)                         # centre and scale of the height
 # blocks, fouls, turnovers)
 GAME_SCORE = dict(PTS=1.0, FGM=0.4, FGA=-0.7, FTM=0.4, FTA=-0.4, OREB=0.7, DREB=0.3, AST=0.7, STL=1.0, BLK=0.7, PF=-0.4, TOV=-1.0)
 PLAY = ["minutes", "game_score", "plus_minus"]  # what ``rosters`` takes from the box score of an available player
+MAX_MINUTES = 70.0                              # more than any player has played in one game (69, in five overtimes): a box line
+                                                # outside [0, MAX_MINUTES] is a recording error, and its numbers are not used
+OUT_NOTES = ("DND", "NWT", "INACTIVE")          # box score notes of a player who could not play: did not dress, not with the team, inactive
 
 
 def season_of(game_id: str) -> int:
@@ -23,18 +26,24 @@ def season_of(game_id: str) -> int:
     return 2001 + int(game_id[3:5])
 
 
-def rosters(box: pd.DataFrame, inactives: pd.DataFrame) -> pd.DataFrame:
+def rosters(box: pd.DataFrame, inactives: pd.DataFrame, dnp_reason_out: bool = False) -> pd.DataFrame:
     """game_id, team_id, player_id, available, starter_box, and ``PLAY``: the box score, then the official inactive list, which wins.
 
-    An available player who did not play (a coach's decision) is available; a player the box score marks as not dressed or
-    inactive is not. ``PLAY``: minutes, game score and plus-minus of an available player (a number the box score lacks is zero),
-    nan for one who is not available."""
-    note = box.COMMENT.fillna("").str.strip().str.upper()
-    out = note.str.startswith(("DND", "NWT", "INACTIVE")) & ~(box.MIN.fillna(0) > 0)
+    A player the box score marks as not dressed, not with the team or inactive is not available. With ``dnp_reason_out`` (the charts
+    fitted from 21 December 2026), neither is one it marks DNP for a reason other than the coach's decision: injury or illness, rest,
+    suspension, personal reasons, a trade (the rows the hub's game_roster_status marks dnp with such a reason). Without it, as in the
+    charts fitted before, any DNP is the coach's decision. A player who did not play by the coach's decision is available, and so is
+    anyone who played, whatever the note. ``PLAY``: minutes, game score and plus-minus of an available player (a number the box score
+    lacks is zero), nan for one who is not available, and for a line whose minutes are outside [0, ``MAX_MINUTES``]."""
+    note = box.COMMENT.fillna("").str.strip().str.upper(); out = note.str.startswith(OUT_NOTES)
+    if dnp_reason_out:
+        out |= note.str.startswith("DNP") & ~note.str.contains("COACH")
+    out &= ~(box.MIN.fillna(0) > 0)
     num = lambda c: pd.to_numeric(box[c], errors="coerce").fillna(0.0)                                                    # noqa: E731
     a = pd.DataFrame(dict(game_id=box.GAME_ID, team_id=box.TEAM_ID, player_id=box.PERSON_ID, available=~out,
                           starter_box=box.POSITION.fillna("").str.strip() != "", minutes=num("MIN"),
                           game_score=sum(w * num(c) for c, w in GAME_SCORE.items()), plus_minus=num("PLUS_MINUS")))
+    a.loc[~a.minutes.between(0.0, MAX_MINUTES).to_numpy(), PLAY] = np.nan
     b = pd.DataFrame(dict(game_id=inactives.GAME_ID, team_id=inactives.TEAM_ID, player_id=inactives.PERSON_ID, available=False, starter_box=False))
     r = pd.concat([a, b.assign(**dict.fromkeys(PLAY, np.nan))], ignore_index=True).drop_duplicates(["game_id", "team_id", "player_id"], keep="last")
     r.loc[~r.available.astype(bool), PLAY] = np.nan

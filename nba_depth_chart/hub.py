@@ -36,10 +36,12 @@ _GAMES = "GAME_ID like '002%' and GAME_DATE >= ? and GAME_DATE < ?"
 
 
 def games(before: str) -> pd.DataFrame:
-    """Regular-season games played before a date: game_id, game_date, home_team_id, away_team_id, season (end year)."""
-    g = _sql(f"select GAME_ID game_id, GAME_DATE game_date, HOME_TEAM_ID home_team_id, AWAY_TEAM_ID away_team_id from games where {_GAMES}",
-             (f"{FIRST_SEASON - 1}-09-01", before))
+    """Regular-season games played before a date: game_id, game_date, home_team_id, away_team_id, home_pts, away_pts (nan if not
+    known), season (end year)."""
+    g = _sql(f"select GAME_ID game_id, GAME_DATE game_date, HOME_TEAM_ID home_team_id, AWAY_TEAM_ID away_team_id, HOME_PTS home_pts, AWAY_PTS away_pts "
+             f"from games where {_GAMES}", (f"{FIRST_SEASON - 1}-09-01", before))
     g["season"] = g.game_id.map(season_of); g["game_date"] = pd.to_datetime(g.game_date)
+    g[["home_pts", "away_pts"]] = g[["home_pts", "away_pts"]].apply(pd.to_numeric, errors="coerce").astype(float)
     return g.sort_values(["game_date", "game_id"]).reset_index(drop=True)
 
 

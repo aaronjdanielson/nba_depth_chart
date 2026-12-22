@@ -47,7 +47,7 @@
 \fancyhf{}
 \fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
 \fancyhead[R]{\small\sffamily\color{muted}Theory}
-\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 20 December 2026}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 22 December 2026}
 \fancyfoot[R]{\small\sffamily\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -60,7 +60,7 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 20 December 2026}
+{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 22 December 2026}
 
 \begin{keypoint}
 A depth chart is not a ranking. The theory describes a roster by three things:
@@ -75,7 +75,7 @@ Starts, minutes, substitutions and time on court together are different views of
 The specification, \code{docs/depth_chart.pdf}, says what the model computes. This document gives the theory behind it: what a depth chart is, what the
 record can and cannot identify, and how the law of the starting five follows. The theory was written before the spoke, in the documents listed in
 Section~\ref{sec:sources}, and is restated here in one notation. A letter in brackets, such as \src{P}, names the source of a statement. Where an
-estimator is this spoke's and not a source's, the text says so. Section~\ref{sec:model} sets the theory against the chart in service.
+estimator is this spoke's and not a source's, the text says so. Section~\ref{sec:model} sets the theory against the chart of 20 December 2026.
 Section~\ref{sec:open} tests the inputs the theory suggests, records that five weights from them entered the chart on 20 December 2026, and lists what
 has not been tried.
 
@@ -346,13 +346,14 @@ Three consequences for any model built on this.
 \item Separating propensity from competition needs evidence other than substitutions: starts and minutes over different sets of available players.
 \end{itemize}
 
-\section{The theory and the chart in service}
+\section{The theory and the chart of 20 December}
 \label{sec:model}
-The chart in service since 20 December 2026 (\code{2026-12-20_depth_edge}) gives every five $S$ of the available players the probability
+The chart in service from 20 to 22 December 2026 (\code{2026-12-20_depth_edge}) gives every five $S$ of the available players the probability
 \begin{equation}\label{eq:law}
  P(S\mid A,O)\propto\exp u(S),\qquad u(S)=\sum_{i\in S}\bigl[\theta_i+v_i(A)+m_i(O)\bigr]+\sum_{\{i,j\}\subseteq S}\phi_{ij}.
 \end{equation}
-This is Equation~\eqref{eq:subset} with $Z$ computed exactly. The table sets each part of the theory against it.
+This is Equation~\eqref{eq:subset} with $Z$ computed exactly. The table sets each part of the theory against it. The chart in service since 22 December,
+\code{2026-12-22_last_game}, adds inputs of the team's last game and a term $\psi(S)$ of the whole five; the specification describes it.
 
 \begin{center}
 \small
@@ -496,12 +497,14 @@ $-0.076$ ($-0.090$ to $-0.063$).}
 \item Every group improves on 2024--25, the unchanged five included. The most likely five is right 2.3 points more often (1.5 to 3.3).
 \item The weights hardly move between the two fits: the edge $-0.40$ and $-3.06$, then $-0.49$ and $-3.11$; conflict $-0.45$ in both; lift
 $+0.27$ in both; the start rate in like contexts $+2.10$ and $+2.09$.
+\item These figures count a player the box score marks DNP for an injury as able to play, as the charts did until 21 December 2026. With who could play
+corrected (\code{docs/method.md}), the new form still lowers the loss on 2024--25 by 0.090 (0.075 to 0.105) against the chart of 19 December.
 \end{itemize}
 
 \Needspace{10\baselineskip}
 \subsection{In the chart}
 The form entered the package on 20 December 2026 (\code{replacement.pair_rates}, \code{pair_inputs}, \code{like_context}), was fitted as
-\code{2026-12-20_depth_edge}, and has been the chart in service since that day. The specification describes it.
+\code{2026-12-20_depth_edge}, and was the chart in service from that day to 22 December. The specification describes it.
 \begin{itemize}
 \item \textbf{The package reproduces the test.} Fitted with the package, the new form gives the figures of the table above on both seasons (1.0957 and
 1.2836). Refitting the two earlier forms with the changed code returns the stored weights of \code{2026-12-19_plain} and
@@ -522,7 +525,7 @@ reported the same for all 19,866 team-games.
 \end{itemize}
 
 \textbf{What the test is and is not.} The comparisons among forms (Sections~\ref{sec:alone} and~\ref{sec:choosing}) were run with scripts outside the package, against the
-package as it was before the change; they are kept in \code{docs/theory/experiments}, and the forms that were not chosen are not in the package. Apart
+package as it was before the change; they are kept in \code{experiments} at the top of the repository, and the forms that were not chosen are not in the package. Apart
 from $k$, the constants (the fades, the core of eight, the weight per difference of context, the prior weight of one game) were set once and not
 searched. The form was fixed on 2023--24 before 2024--25 was scored. The ideas come from notes of 2024 and 2025, some written after that season, so
 2024--25 tests the form and the weights; it is not a blind test of the ideas. Games of 2025--26 and later have not been scored.
@@ -532,24 +535,35 @@ searched. The form was fixed on 2023--24 before 2024--25 was scored. The ideas c
 \begin{itemize}
 \item Sharing the credit of a change of several players by the pair's own history, as the set likelihood \eqref{eq:setlik} would, and not by position alone.
 \item The regression on all absences at once, with a prior by kind of pair, in place of $\mathrm{gain}_{ij}$ (Equation~\eqref{eq:avail}).
-\item A term for the composition of the whole five (Equation~\eqref{eq:composition}).
 \item Openings counted as substitutions into the places of the missing (Section~\ref{sec:health}).
 \item Chains: a missing starter's place taken by a player whose own place is taken by a third. Neither the edges nor the lift see them.
-\item The constants of the start rate in like contexts: the size of the core, the weight per difference, the fade and the prior weight.
-\item A team's own habit when a starter is missing. Some coaches start a player who seldom plays, to keep the second unit together, the more so when
-the starter will be out only briefly. The length of the absence does not show it. In 2018--19 to 2022--23 the first reserve took a single missing
-starter's place as often when the absence lasted one game as when it lasted longer: 35.7\% of 788 and 35.3\% of 930. Teams differ, though. Take the
-chart of 20 December fitted to 2018--19 to 2022--23. Over the 180 team-seasons to 2023--24, the squared gaps between the first reserve's share and
-the chart's are 1.27 times their expected size. A team's earlier choices in the season also predict its later ones beyond the chart (slope $+0.15$,
-90\% interval $+0.04$ to $+0.26$). An input learned from the team's earlier vacancies of the season would test it.
+\item The weight per difference of the start rate in like contexts. Its other constants were tried on 22 December 2026 (below).
 \end{itemize}
 
 \Needspace{5\baselineskip}
 \textbf{Tried since.} The direction of the edge, on 20 December 2026. The law uses $\Pr(i\succ j)+\Pr(j\succ i)$. The one-way edge
 $\mathrm{apart}_{ij}\,\mathrm{fill}_{ij}\,\mathrm{plays\_more}_{ij}$, summed over the missing starters (\code{behind_missing}), asks instead who stands
 behind them. On 2023--24 it lowered the loss by 0.0029 alone (90\% interval 0.0014 to 0.0046). Beside recent play and a starter's first game back it
-lowered it by 0.0025. With those two it forms the chart \code{2026-12-20_recent_play}, fitted beside the chart in service. \code{docs/method.md} gives
+lowered it by 0.0025. With those two it forms the chart \code{2026-12-20_recent_play}, fitted beside the chart then in service. \code{docs/method.md} gives
 the steps, and the specification the definitions.
+
+On 22 December 2026 three more were tried, beside the chart of recent play with who could play corrected (\code{docs/method.md}, ``Every remaining
+avenue'').
+\begin{itemize}
+\item \textbf{The composition of the whole five}, as eleven classes of its guards and bigs with a weight each, not as $\log\pi_{c(S)}$. On 2023--24 the
+classes lowered the loss by 0.0032 (90\% interval 0.0009 to 0.0054). They are part of the form chosen that day, fitted as \code{2026-12-22_last_game} and in service since.
+\item \textbf{A team's own habit when a starter is missing.} Some coaches start a player who seldom plays, to keep the second unit together, the more so
+when the starter will be out only briefly. The length of the absence does not show it: in 2018--19 to 2022--23 the first reserve took a single missing
+starter's place as often when the absence lasted one game as when it lasted longer (35.7\% of 788 and 35.3\% of 930). Teams differ, though. Over the
+180 team-seasons to 2023--24, the squared gaps between the first reserve's share and that of the chart of 20 December are 1.27 times their expected
+size, and a team's earlier choices in the season predict its later ones beyond the chart (slope $+0.15$, 90\% interval $+0.04$ to $+0.26$). Inputs
+learned from the team's earlier vacancies (its habit of starting its first reserve, one third or deeper on the bench, or one lower on it, fading by
+0.9 a game and carried at half weight into a new season) lowered the loss by 0.0011 (90\% interval $-0.0000$ to 0.0023). With the team's rotation
+size, stint length and starters' share of minutes they lowered it by 0.0013 ($-0.0002$ to 0.0029). Neither was kept. The hub has no coach of a past
+game, so the habit is the team's and not the coach's.
+\item \textbf{The constants of the start rate in like contexts}: a core of six or ten players (eight in the chart), a fade of 0.95 or none (0.98), a prior
+weight of 0.3 or three games (one). None moved the loss by more than 0.0006. The fade of 0.95 is part of the form chosen.
+\end{itemize}
 
 \section{Sources}
 \label{sec:sources}

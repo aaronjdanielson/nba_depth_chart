@@ -13,6 +13,7 @@ from pathlib import Path
 
 from nba_depth_chart import chart as C
 from nba_depth_chart.provenance import REPO
+from nba_depth_chart.replacement import CONSTANTS, FIXED
 
 DOC = REPO / "docs" / "production_model.md"
 ARTIFACTS = REPO / "artifacts"
@@ -34,6 +35,20 @@ INPUTS = {
     "game_score_short_10": "game score per 36 minutes, time constant 5 games, pulled toward the league's rate by 60 minutes; divided by 10",
     "plus_minus_long_10": "plus-minus per 48 minutes, time constant 25 games, pulled toward zero by 300 minutes; divided by 10",
     "plus_minus_short_10": "the same with time constant 5 games; divided by 10",
+    "promoted_half": "1 if they did not start the team's last complete game and were on court when its second half began",
+    "pulled_half": "1 if they started it and were not on court when its second half began",
+    "minutes_starter_10": "for a starter of the last complete game: their minutes in it less the long average, divided by 10",
+    "minutes_reserve_10": "the same for a player who was available for it and did not start it",
+    "margin_starter_10": "for a starter of the last complete game: the team's margin in its last game, within ±30, divided by 10",
+    "start_run_log": "for a starter of the last complete game: log(1 + the starts in a row, this season, up to it)",
+    "returning_x_start_long_logit": "returning × the log-odds of the long start rate",
+    "returning_x_minutes_short_48": "returning × the short average of minutes / 48",
+    "new_team_x_minutes_long_48": "new_team × the long average of minutes / 48",
+    "start_long_logit_above_-2": "the log-odds of the long start rate above −2 (zero below)",
+    "start_long_logit_above_0": "the log-odds of the long start rate above 0",
+    "start_long_logit_above_2": "the log-odds of the long start rate above 2",
+    "minutes_long_48_above_0.25": "the long average of minutes / 48 above 0.25 (12 minutes)",
+    "minutes_long_48_above_0.5": "the long average of minutes / 48 above 0.5 (24 minutes)",
     "place_open": "o_j",
     "fills_missing": "o_j · log of the mean over D of fill(i → j): how often j has taken their place",
     "filled_by_missing": "o_j · log of the mean over D of fill(j → i): how often they have taken j's place",
@@ -51,14 +66,19 @@ INPUTS = {
     "depth_edge_starters": "the depth edge of two players who both started the team's last game",
     "depth_edge_other": "the depth edge of any other pair",
     "conflict": "closeness of their positions × (apart_ij + apart_ji): alike, and seldom on court together",
-    "lift": "log of (seconds together + 600) / (seconds together expected from their minutes + 600)",
+    "lift": "log of (seconds together + {apart_seconds:g}) / (seconds together expected from their minutes + {apart_seconds:g})",
+    "height_change": "−(the five's summed scaled height less that of the team's last five)²; zero unless all of the last five are listed",
+    "times_started": "log(1 + the times this five started the season's earlier complete games)",
+    **{f"makeup_g{g}_b{b}": f"1 for a five of {g} guard{'s' * (g != 1)} and {b} big{'s' * (b != 1)} (either guard step, either big step), against two "
+                            "guards and a big" for g, b in C.MAKEUP},
+    "makeup_other": "1 for any other make-up",
 }
 CONSTANT_MEANING = {
     "league_fill": "r_d: the league's fill rate for two players 0 to 4 position steps apart (every substitution of 2018-19 to 2023-24)",
     "prior_openings": "openings of prior weight that pull a fill rate toward r_d",
     "prior_games": "games of prior weight in the starts gained",
     "positions": "the five listed positions, in order",
-    "near_step": "the closeness of two positions falls by exp(−0.7) a step",
+    "near_step": "the closeness of two positions falls by exp(−{near_step:g}) a step",
     "apart_seconds": "seconds added to the time a pair could have shared (apart, lift)",
     "game_seconds": "seconds of regulation (lift)",
     "core": "players in a team's core (starts in like games)",
@@ -72,11 +92,31 @@ CONSTANT_MEANING = {
     "game_score_minutes": "minutes of prior weight toward that rate",
     "plus_minus_minutes": "minutes of prior weight toward zero in plus-minus",
     "play_games": "time constants of recent play, in games",
+    "clock_games": "time constants of the player's clock (start, minutes and played rates), in games",
+    "clock_prior_games": "games of prior weight that pull the player's clock toward the league's running mean",
+    "pair_fade": "fades a team game of the slow and the fast counts of the replacement history",
+    "pair_season": "factor on the replacement history at a new season",
+    "height_in": "centre and scale of the height feature, in inches",
+    "half_second": "the second at which a game's second-half five is read",
+    "margin_clip": "the last margin counts up to this many points either way",
+    "dnp_reason_out": "true: a player the box score marks DNP for a reason other than the coach's decision was not available (`games.rosters`)",
 }
+
+
+def _availability(d: dict) -> str:
+    """Who counted as available in the chart's openings and tables."""
+    out = d.get("constants", {}).get("dnp_reason_out", False)
+    return ("A player was not available if the official inactive list named them or the box score marked them DND, NWT or INACTIVE"
+            + (", or DNP for a reason other than the coach's decision (injury or illness, rest, suspension, personal reasons, a trade). "
+               if out else "; a DNP for any reason counted as the coach's decision, so the player was available (the rule of the charts fitted before "
+               "21 December 2026). ")
+            + "Anyone who played was available (`games.rosters`, `dnp_reason_out` "
+            + ("true" if out else "false") + ").")
 BLOCKS = [("priority", "Priority θ_i: the player's own record, the same whoever else is available", C.PRIORITY),
           ("vacancy", "Vacancy v_i(A): who steps in for tonight's missing starters", C.VACANCY),
           ("opponent", "Opponent m_i(O): position and height against the opponent's projected starters", C.OPPONENT),
-          ("pair", "Competition φ_ij: two players of one five, summed over the ten pairs", C.PAIR)]
+          ("pair", "Competition φ_ij: two players of one five, summed over the ten pairs", C.PAIR),
+          ("five", "Five ψ(S): the five as a whole", C.FIVE)]                  # a chart fitted before 22 December 2026 has none
 
 
 def exact(v: float) -> str:
@@ -91,19 +131,37 @@ def _when(stamp: str) -> str:
 def _form(d: dict) -> str:
     """The call of ``chart.fit`` that fits the chart's form with this code: a weight of exactly zero is an input left out."""
     parts = []
-    for part, names in (("priority", C.PRIORITY), ("vacancy", C.VACANCY), ("pair", C.PAIR_HISTORY)):
-        have = list(d[part].items()); have = have[len(C.PAIR_ROLES):] if part == "pair" else have
+    for part, names in (("priority", C.PRIORITY), ("vacancy", C.VACANCY), ("pair", C.PAIR_HISTORY), ("five", C.FIVE)):
+        have = list(d.get(part, {}).items()); have = have[len(C.PAIR_ROLES):] if part == "pair" else have
         used = [k for k, v in have if v != 0.0]
         if used != names:
-            parts.append(f"{part}=C.{'PAIR_HISTORY' if part == 'pair' else part.upper()}[:{len(used)}]" if used == names[:len(used)] else f"{part}={used}")
+            parts.append("five=[]" if part == "five" and not used else
+                         f"{part}=C.{'PAIR_HISTORY' if part == 'pair' else part.upper()}[:{len(used)}]" if used == names[:len(used)] else f"{part}={used}")
     return ", ".join(parts)
+
+
+def _numbers(d: dict) -> dict:
+    """The numbers the chart was fitted with: those it was saved with, and the code's for the rest."""
+    return {**CONSTANTS, **{k: v for k, v in d.get("constants", {}).items() if k != "dnp_reason_out"}}
+
+
+def _reproduce(d: dict, version: str, last: int | None, maxiter: int) -> list[str]:
+    """The lines of Python that fit the chart again."""
+    rule = bool(d.get("constants", {}).get("dnp_reason_out")); own = _numbers(d) != CONSTANTS; end = f"{last + 1 if last else '?'}-07-01"
+    fit = [f"[o for o in ops if o.season <= {last}]", _form(d), "constants=k" if own else "", f"maxiter={maxiter}" if maxiter != C.SOLVER_OPTIONS["maxiter"] else ""]
+    walk = ", ".join(x for x in ("dnp_reason_out=True" if rule else "", "constants=k" if own else "") if x)
+    return (["```python", "from nba_depth_chart import chart as C", "from nba_depth_chart.build import Inputs"]
+            + ([f"k = C.Chart.load(\"artifacts/chart/{version}/chart.json\").constants          # the chart's own numbers"] if own else [])
+            + [f"rows, _ = Inputs.read(\"{end}\").walk({walk}); ops = C.openings(rows{', k' if own else ''})",
+               f"chart = C.fit({', '.join(x for x in fit if x)})", "```"])
 
 
 def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
     """The Markdown of the document, for the version in service or the one named."""
     service = json.loads((artifacts / "IN_SERVICE.json").read_text()); version = version or service["version"]; here = artifacts / "chart" / version
     d = json.loads((here / "chart.json").read_text()); p = json.loads((here / "provenance.json").read_text()); s = p.get("settings", {})
-    n_weights = sum(len(d[b]) for b, _, _ in BLOCKS); fitted = s.get("fitted_to", "?"); last = int(re.findall(r"\d{4}-(\d{2})", fitted)[-1]) + 2000 if fitted != "?" else None
+    n_weights = sum(len(d.get(b, {})) for b, _, _ in BLOCKS); fitted = s.get("fitted_to", "?"); last = int(re.findall(r"\d{4}-(\d{2})", fitted)[-1]) + 2000 if fitted != "?" else None
+    numbers = _numbers(d); solver = {**C.SOLVER_OPTIONS, "maxiter": s.get("maxiter", C.SOLVER_OPTIONS["maxiter"])}
     live = version == service["version"]; code = p.get("code", {}); env = p.get("environment", {})
     out = ["# The production model", "",
            f"{'The depth chart in service' if live else 'A fitted chart, not in service'}: what it computes, how it was trained, and every learned parameter "
@@ -123,67 +181,88 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
     if live and earlier:
         out += ["Charts in service before it:", "", "| version | in service from | reason |", "|---|---|---|"]
         out += [f"| `{h['version']}` | {_when(h['promoted_at'])} | {h.get('reason', '')} |" for h in earlier] + [""]
-    sizes = {b: len(d[b]) for b, _, _ in BLOCKS}
+    sizes = {b: len(d.get(b, {})) for b, _, _ in BLOCKS}
     out += ["## What it computes", "",
             "For a team's available players A and its opponent O, every five S ⊆ A starts with probability", "",
             "    P(S | A, O) = exp u(S) / Σ_{B ⊆ A, |B| = 5} exp u(B)",
-            "    u(S)        = Σ_{i ∈ S} [ θ_i + v_i(A) + m_i(O) ] + Σ_{i < j in S} φ_ij", "",
+            "    u(S)        = Σ_{i ∈ S} [ θ_i + v_i(A) + m_i(O) ] + Σ_{i < j in S} φ_ij" + (" + ψ(S)" if sizes["five"] else ""), "",
             f"    θ_i    = Σ_k w_priority[k] · x_ik                          {sizes['priority']} inputs",
             f"    v_i(A) = Σ_k w_vacancy[k] · z_ik(A)                        {sizes['vacancy']} inputs",
             f"    m_i(O) = Σ_k w_opponent[k] · b_ik · (δ_O[k] − δ̄[k])          {sizes['opponent']} inputs",
-            f"    φ_ij   = Σ_k w_pair[k] · c_ijk                             {sizes['pair']} inputs", "",
-            "Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to "
+            f"    φ_ij   = Σ_k w_pair[k] · c_ijk                             {sizes['pair']} inputs"]
+    out += [f"    ψ(S)   = Σ_k w_five[k] · f_k(S)                            {sizes['five']} inputs"] if sizes["five"] else []
+    out += ["", "Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to "
             "start is the sum of the probabilities of the fives that hold them; the chances of the available players add up to five. Only "
             "differences between players count: there is no intercept. b_i is (guard, big, height) of player i and δ_O the same of the opponent's "
-            "available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) m_i is left out.", "",
+            "available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) m_i is left out."
+            + (" ψ(S) scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how "
+               "often it started the season's earlier games." if sizes["five"] else ""), ""]
+    graph = ("who has come in for whom during games and who started more often when another was out"
+             + (", who stands behind whom, conflict and lift" if sizes["pair"] > 3 else ""))
+    out += ["Only the weights and δ̄ are learned from data, once, and every team, player and pair shares them. The inputs are counted, not learned: "
+            + (f"each player's record and the edges of the team's replacement graph ({graph}) are" if sizes["vacancy"] else "each player's record is")
+            + " computed again before every game from the earlier games, with the fixed numbers below. No player or pair has a parameter of its own.", "",
             "## How it was trained", "",
             f"1. **Openings.** Every regular-season team-game of {fitted} whose rotation is known in every second and that had five starters: "
             f"{s.get('n_openings', '?'):,}. For each, the inputs of every available player as they stood before the game, and the five that started. The inputs "
-            "come from one walk through the games in date order; all rows of a date are written before any result of that date is read.",
+            "come from one walk through the games in date order; all rows of a date are written before any result of that date is read. "
+            + _availability(d),
             f"2. **Objective.** All {n_weights} weights at once, by penalised maximum likelihood: minimise Σ_g −log P(S_g | A_g, O_g) + (λ/2)‖w‖², "
             f"λ = {s.get('ridge', C.RIDGE)}. The likelihood is exact (every five of every available set) and convex, so the optimum is unique.",
             f"3. **Solver.** `scipy.optimize.minimize`, {C.SOLVER}, from w = 0 with the exact gradient; "
-            + ", ".join(f"{k} {v}" for k, v in C.SOLVER_OPTIONS.items()) + " (the settings in `chart.py`); the objective is divided by the number of openings. "
-            f"{'It converged' if s.get('converged') else 'It did not report convergence'}: the penalised loss per opening at the optimum is {s.get('mean_loss', float('nan')):.7f}.",
+            + ", ".join(f"{k} {v}" for k, v in solver.items())
+            + (" (the settings in `chart.py`)" if solver == C.SOLVER_OPTIONS else " (the settings in `chart.py`, with the most steps of the form in `scripts/fit.py`)")
+            + "; the objective is divided by the number of openings. "
+            f"{'It converged' if s.get('converged') else 'It did not report convergence'}{' in ' + format(s['steps'], ',') + ' steps' if 'steps' in s else ''}: "
+            f"the penalised loss per opening at the optimum is {s.get('mean_loss', float('nan')):.7f}.",
             "4. **Not iterated.** δ̄ (`opponent_mean`) is the mean over the fitted openings of a team's own projected build: guards, bigs and height of its "
             "available players, weighted by their long start rates. It centres the opponent term and is not penalised.",
             f"5. **Scored** once on the openings of {last}-{(last + 1) % 100:02d} (below). Later seasons are forecast and not scored." if last else "5. **Scored**: below.",
             "6. **Reproduce.** The fit is deterministic: on 20 December 2026, refitting the forms of the stored charts of 19 and 20 December returned their "
-            "weights exactly. With this repository's code:", "",
-            "```python", "from nba_depth_chart import chart as C", "from nba_depth_chart.build import Inputs",
-            f"rows, _ = Inputs.read(\"{last + 1 if last else '?'}-07-01\").walk(); ops = C.openings(rows)",
-            f"chart = C.fit([o for o in ops if o.season <= {last}]{', ' + _form(d) if _form(d) else ''})",
-            "```", "",
-            f"`scripts/fit.py <new version>` does the same for the full form of the code ({len(C.PRIORITY)} priority, {len(C.VACANCY)} vacancy and {len(C.PAIR)} "
-            "pair inputs), scores it and stores it as a new version; `scripts/promote.py` puts a version in service, only when the user decides.", "",
+            "weights exactly. With this repository's code:", ""]
+    out += _reproduce(d, version, last, solver["maxiter"]) + [""]
+    out += [f"`scripts/fit.py <new version>` does the same for the full form of the code ({len(C.PRIORITY)} priority, {len(C.VACANCY)} vacancy, {len(C.PAIR)} "
+            f"pair and {len(C.FIVE)} five inputs, with the numbers chosen on 22 December 2026), and `--form recent_play`, `--form depth_edge` or `--plain` "
+            "for the earlier forms; it scores the chart and stores it as a new version. "
+            "`scripts/promote.py` puts a version in service, only when the user decides.", "",
             "## Learned parameters", "",
             f"{n_weights} weights and the {len(d['opponent_mean'])} numbers of δ̄: {n_weights + len(d['opponent_mean'])} numbers learned from the data. A weight "
             "multiplies its input in the law above. The inputs overlap, so a weight is the effect of its input with the others held fixed. 'Exact' is the "
             "value stored in `chart.json`, to the last digit.", ""]
     for block, title, names in BLOCKS:
-        have = d[block]; assert list(have) == names[:len(have)], f"{block}: {list(have)}"
+        have = d.get(block, {}); assert list(have) == names[:len(have)], f"{block}: {list(have)}"
+        if block == "five" and not have:
+            continue
         out += [f"### {title} ({len(have)})", "", "| | name in chart.json | input | weight | exact |", "|---:|---|---|---:|---|"]
-        out += [f"| {k + 1} | `{n}` | {INPUTS.get(n, '')} | {v:+.3f} | `{exact(v)}` |" for k, (n, v) in enumerate(have.items())] + [""]
+        out += [f"| {k + 1} | `{n}` | {INPUTS.get(n, '').format(**numbers)} | {v:+.3f} | `{exact(v)}` |" for k, (n, v) in enumerate(have.items())] + [""]
         if block == "opponent":
             out += ["δ̄ (`opponent_mean`):", "", "| | of | value | exact |", "|---:|---|---:|---|"]
             out += [f"| {k + 1} | {n} | {v:.4f} | `{exact(v)}` |" for k, (n, v) in enumerate(zip(["guards", "bigs", "height"], d["opponent_mean"]))] + [""]
     consts = d.get("constants", {})
     out += ["## Fixed numbers (set, not learned)", ""]
     if consts:
-        out += ["Saved with the weights under `constants`; the code refuses the chart if one of them differs from its own.", "", "| name | value | meaning |", "|---|---|---|"]
-        out += [f"| `{k}` | `{json.dumps(v)}` | {CONSTANT_MEANING.get(k, '')} |" for k, v in consts.items()] + [""]
+        out += ["Saved with the weights under `constants`. The code computes the chart's inputs with these numbers, and with its own "
+                "(`replacement.CONSTANTS`) for any the chart lacks. It refuses a chart with a number it does not know, or with another value of one "
+                "that describes the data rather than the model (" + ", ".join(f"`{k}`" for k in FIXED) + "). `dnp_reason_out` says who was available.", "",
+                "| name | value | meaning |", "|---|---|---|"]
+        out += [f"| `{k}` | `{json.dumps(v)}` | {CONSTANT_MEANING.get(k, '').format(**numbers)} |" for k, v in consts.items()] + [""]
     else:
         out += ["This chart was saved without its constants (they were first saved on 20 December 2026); the code's are in `replacement.CONSTANTS`.", ""]
-    from nba_depth_chart.games import DEFAULT_POSITION, HEIGHT_IN, POSITIONS
-    from nba_depth_chart.history import FAST, PAIR_SEASON, PRIOR, PRIOR_GAMES, SLOW, TAU_LONG, TAU_SHORT
-    out += ["In the code, not saved with the weights (the values of the code that wrote this document):", "",
-            f"- The player's clock: time constants of {TAU_LONG:g} and {TAU_SHORT:g} games; averages pulled toward the league's running mean with the weight of "
-            f"{PRIOR_GAMES:g} games, and toward {PRIOR[0]:g} minutes, {PRIOR[1]:g} played and {PRIOR[2]:g} started before the league has any history (`history.py`).",
-            f"- The replacement history fades by {SLOW:.2f} a team game (substitutions, time together, who plays longer, starts without) and by {FAST:.2f} (places "
-            f"taken and the starts behind the gains), and is multiplied by {PAIR_SEASON} at a new season (`history.py`).",
-            f"- Height is scaled as (inches − {HEIGHT_IN[0]}) / {HEIGHT_IN[1]}; a player with no listing is a small forward ({POSITIONS[DEFAULT_POSITION]}) (`games.py`).",
-            f"- Ridge λ = {C.RIDGE}; a list longer than {C.MAX_ROSTER} is cut to its {C.MAX_ROSTER} best players before the fives are counted, which happens only "
-            "when the whole list is treated as available (`chart.py`).", ""]
+    from nba_depth_chart.games import DEFAULT_POSITION, POSITIONS
+    from nba_depth_chart.history import PRIOR
+    clock, fades, height = numbers["clock_games"], numbers["pair_fade"], numbers["height_in"]
+    unsaved = [f"- The player's clock: time constants of {clock[1]:g} and {clock[0]:g} games; averages pulled toward the league's running mean with the weight of "
+               f"{numbers['clock_prior_games']:g} games, and toward {PRIOR[0]:g} minutes, {PRIOR[1]:g} played and {PRIOR[2]:g} started before the league has any "
+               "history (`history.py`)." if not {"clock_games", "clock_prior_games"} <= set(consts) else
+               f"- The player's clock, before the league has any history: {PRIOR[0]:g} minutes, {PRIOR[1]:g} played and {PRIOR[2]:g} started (`history.py`)."]
+    unsaved += [f"- The replacement history fades by {fades[0]:.2f} a team game (substitutions, time together, who plays longer, starts without) and by "
+                f"{fades[1]:.2f} (places taken and the starts behind the gains), and is multiplied by {numbers['pair_season']} at a new season (`history.py`)."
+                ] if not {"pair_fade", "pair_season"} <= set(consts) else []
+    unsaved += [(f"- Height is scaled as (inches − {height[0]}) / {height[1]}; a" if "height_in" not in consts else "- A")
+                + f" player with no listing is a small forward ({POSITIONS[DEFAULT_POSITION]}) (`games.py`).",
+                f"- Ridge λ = {C.RIDGE}; a list longer than {C.MAX_ROSTER} is cut to its {C.MAX_ROSTER} best players before the fives are counted, which happens only "
+                "when the whole list is treated as available (`chart.py`).", ""]
+    out += ["In the code, not saved with the weights (the values of the code that wrote this document):", ""] + unsaved
     scores = p.get("scores", {})
     if scores:
         out += ["## Scores", "", "Log loss: the mean of −log P of the five that started. Five right: the most likely five is the one that started. Starters right: "

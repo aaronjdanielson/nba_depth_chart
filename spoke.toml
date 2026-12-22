@@ -17,7 +17,7 @@ update = ".venv/bin/python scripts/update.py"
 [[reads]]
 db = "nba"
 table = "games"
-columns = ["GAME_ID", "GAME_DATE", "HOME_TEAM_ID", "AWAY_TEAM_ID"]
+columns = ["GAME_ID", "GAME_DATE", "HOME_TEAM_ID", "AWAY_TEAM_ID", "HOME_PTS", "AWAY_PTS"]
 
 [[reads]]
 db = "nba"

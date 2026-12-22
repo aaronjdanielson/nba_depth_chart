@@ -1,0 +1,184 @@
+diff -ruN a/nba_depth_chart/build.py b/nba_depth_chart/build.py
+--- a/nba_depth_chart/build.py	2026-12-22 16:57:08
++++ b/nba_depth_chart/build.py	2026-12-22 16:57:08
+@@ -33,9 +33,11 @@
+             d = d.sort_values(list(d.columns), key=lambda c: c.astype(str)); out.append(dict(name=name, rows=len(d), sha256=hashlib.sha256(d.to_csv(index=False).encode()).hexdigest()))
+         return out + [dict(name=f"standard/player_stints/NBA/{s}.parquet", sha256=file_sha256(hub.stints_path(s))) for s in sorted(self.games.season.unique().tolist())]
+ 
+-    def walk(self) -> tuple[list[Row], History]:
++    def walk(self, dnp_reason_out: bool = False) -> tuple[list[Row], History]:
++        """Every row, and the history after the last game. ``dnp_reason_out``: who is available, as ``games.rosters``; pass the
++        chart's own (``Chart.dnp_reason_out``)."""
+         h = History(Listings(self.seasons, self.directory))
+-        return list(walk(load_games(self.games, rosters(self.box, self.inactives), hub.stints), h)), h
++        return list(walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h)), h
+ 
+ 
+ def version_dir(version: str) -> Path:
+diff -ruN a/nba_depth_chart/chart.py b/nba_depth_chart/chart.py
+--- a/nba_depth_chart/chart.py	2026-12-22 16:57:08
++++ b/nba_depth_chart/chart.py	2026-12-22 16:57:08
+@@ -16,7 +16,11 @@
+ 
+ A chart fitted before an input existed has no weight for it: its lists of names are the leading part of this code's, and it
+ gives the law it gave then. Every priority input after the first eleven is made from one feature, added with it at the end of
+-``FEATURES``: a chart with k priority inputs uses the first k features."""
++``FEATURES``: a chart with k priority inputs uses the first k features.
++
++Who was available is a chart's own too (``Chart.dnp_reason_out``, ``games.rosters``): a chart fitted from 21 December 2026 counts out
++a player the box score marks DNP for a reason other than the coach's decision; one fitted before counts them available, and its
++tables are written as before."""
+ from __future__ import annotations
+ 
+ import json
+@@ -101,6 +105,7 @@
+     pair: np.ndarray
+     opponent_mean: np.ndarray
+     report: dict = field(default_factory=dict)
++    dnp_reason_out: bool = False                # whether a DNP for a reason other than the coach's decision was out (``games.rosters``)
+ 
+     @property
+     def pair_history(self) -> bool:
+@@ -134,25 +139,30 @@
+         return u - np.logaddexp.reduce(u), full
+ 
+     def save(self, path: Path) -> None:
++        """The weights, the constants and the chart's availability rule (``dnp_reason_out`` among the constants)."""
+         d = dict(priority=dict(zip(PRIORITY, self.priority.tolist())), vacancy=dict(zip(VACANCY, self.vacancy.tolist())),
+                  opponent=dict(zip(OPPONENT, self.opponent.tolist())), pair=dict(zip(PAIR, self.pair.tolist())),
+-                 opponent_mean=self.opponent_mean.tolist(), constants=CONSTANTS, report=self.report)
++                 opponent_mean=self.opponent_mean.tolist(), constants={**CONSTANTS, "dnp_reason_out": bool(self.dnp_reason_out)}, report=self.report)
+         Path(path).write_text(json.dumps(d, indent=1))
+ 
+     @staticmethod
+     def load(path: Path) -> "Chart":
+         """Refuses weights this code cannot score with: names that differ from its own, or a constant fitted with another
+         value than this code's. The priority, vacancy and pair inputs of an earlier chart may stop short of this code's (a leading
+-        part of them, in order): the inputs added since are then left out."""
++        part of them, in order): the inputs added since are then left out. ``dnp_reason_out`` may be either; a chart saved before
++        it existed counted every DNP as available."""
+         d = json.loads(Path(path).read_text())
+         for part, names, least in (("priority", PRIORITY, len(CLOCK)), ("vacancy", VACANCY, 0), ("opponent", OPPONENT, len(OPPONENT)), ("pair", PAIR, len(PAIR_ROLES))):
+             have = list(d[part])
+             if have != names[:len(have)] or len(have) < least:
+                 raise ValueError(f"{path}: {part} inputs {have} are not this code's {names}")
+-        other = {k: v for k, v in d.get("constants", {}).items() if k not in CONSTANTS or CONSTANTS[k] != v}
++        constants = dict(d.get("constants", {})); rule = constants.pop("dnp_reason_out", False)
++        other = {k: v for k, v in constants.items() if k not in CONSTANTS or CONSTANTS[k] != v}
+         if other:
+             raise ValueError(f"{path}: fitted with the constants {other}, this code has {({k: CONSTANTS.get(k) for k in other})}")
+-        return Chart(*(np.array(list(d[k].values())) for k in ("priority", "vacancy", "opponent", "pair")), np.array(d["opponent_mean"]), d.get("report", {}))
++        if not isinstance(rule, bool):
++            raise ValueError(f"{path}: dnp_reason_out is {rule!r}, not true or false")
++        return Chart(*(np.array(list(d[k].values())) for k in ("priority", "vacancy", "opponent", "pair")), np.array(d["opponent_mean"]), d.get("report", {}), rule)
+ 
+ 
+ @dataclass
+diff -ruN a/nba_depth_chart/describe.py b/nba_depth_chart/describe.py
+--- a/nba_depth_chart/describe.py	2026-12-22 16:57:08
++++ b/nba_depth_chart/describe.py	2026-12-22 16:57:08
+@@ -72,7 +72,19 @@
+     "game_score_minutes": "minutes of prior weight toward that rate",
+     "plus_minus_minutes": "minutes of prior weight toward zero in plus-minus",
+     "play_games": "time constants of recent play, in games",
++    "dnp_reason_out": "true: a player the box score marks DNP for a reason other than the coach's decision was not available (`games.rosters`)",
+ }
++
++
++def _availability(d: dict) -> str:
++    """Who counted as available in the chart's openings and tables."""
++    out = d.get("constants", {}).get("dnp_reason_out", False)
++    return ("A player was not available if the official inactive list named them or the box score marked them DND, NWT or INACTIVE"
++            + (", or DNP for a reason other than the coach's decision (injury or illness, rest, suspension, personal reasons, a trade). "
++               if out else "; a DNP for any reason counted as the coach's decision, so the player was available (the rule of the charts fitted before "
++               "21 December 2026). ")
++            + "Anyone who played was available (`games.rosters`, `dnp_reason_out` "
++            + ("true" if out else "false") + ").")
+ BLOCKS = [("priority", "Priority θ_i: the player's own record, the same whoever else is available", C.PRIORITY),
+           ("vacancy", "Vacancy v_i(A): who steps in for tonight's missing starters", C.VACANCY),
+           ("opponent", "Opponent m_i(O): position and height against the opponent's projected starters", C.OPPONENT),
+@@ -139,7 +151,8 @@
+             "## How it was trained", "",
+             f"1. **Openings.** Every regular-season team-game of {fitted} whose rotation is known in every second and that had five starters: "
+             f"{s.get('n_openings', '?'):,}. For each, the inputs of every available player as they stood before the game, and the five that started. The inputs "
+-            "come from one walk through the games in date order; all rows of a date are written before any result of that date is read.",
++            "come from one walk through the games in date order; all rows of a date are written before any result of that date is read. "
++            + _availability(d),
+             f"2. **Objective.** All {n_weights} weights at once, by penalised maximum likelihood: minimise Σ_g −log P(S_g | A_g, O_g) + (λ/2)‖w‖², "
+             f"λ = {s.get('ridge', C.RIDGE)}. The likelihood is exact (every five of every available set) and convex, so the optimum is unique.",
+             f"3. **Solver.** `scipy.optimize.minimize`, {C.SOLVER}, from w = 0 with the exact gradient; "
+@@ -151,11 +164,13 @@
+             "6. **Reproduce.** The fit is deterministic: on 20 December 2026, refitting the forms of the stored charts of 19 and 20 December returned their "
+             "weights exactly. With this repository's code:", "",
+             "```python", "from nba_depth_chart import chart as C", "from nba_depth_chart.build import Inputs",
+-            f"rows, _ = Inputs.read(\"{last + 1 if last else '?'}-07-01\").walk(); ops = C.openings(rows)",
++            f"rows, _ = Inputs.read(\"{last + 1 if last else '?'}-07-01\").walk({'dnp_reason_out=True' if d.get('constants', {}).get('dnp_reason_out') else ''}); "
++            "ops = C.openings(rows)",
+             f"chart = C.fit([o for o in ops if o.season <= {last}]{', ' + _form(d) if _form(d) else ''})",
+             "```", "",
+             f"`scripts/fit.py <new version>` does the same for the full form of the code ({len(C.PRIORITY)} priority, {len(C.VACANCY)} vacancy and {len(C.PAIR)} "
+-            "pair inputs), scores it and stores it as a new version; `scripts/promote.py` puts a version in service, only when the user decides.", "",
++            "pair inputs), and `--form depth_edge` or `--plain` for the earlier forms; it scores the chart and stores it as a new version. "
++            "`scripts/promote.py` puts a version in service, only when the user decides.", "",
+             "## Learned parameters", "",
+             f"{n_weights} weights and the {len(d['opponent_mean'])} numbers of δ̄: {n_weights + len(d['opponent_mean'])} numbers learned from the data. A weight "
+             "multiplies its input in the law above. The inputs overlap, so a weight is the effect of its input with the others held fixed. 'Exact' is the "
+@@ -170,7 +185,8 @@
+     consts = d.get("constants", {})
+     out += ["## Fixed numbers (set, not learned)", ""]
+     if consts:
+-        out += ["Saved with the weights under `constants`; the code refuses the chart if one of them differs from its own.", "", "| name | value | meaning |", "|---|---|---|"]
++        out += ["Saved with the weights under `constants`; the code refuses the chart if one of them differs from its own (`dnp_reason_out` may be either: "
++                "it says who was available).", "", "| name | value | meaning |", "|---|---|---|"]
+         out += [f"| `{k}` | `{json.dumps(v)}` | {CONSTANT_MEANING.get(k, '')} |" for k, v in consts.items()] + [""]
+     else:
+         out += ["This chart was saved without its constants (they were first saved on 20 December 2026); the code's are in `replacement.CONSTANTS`.", ""]
+diff -ruN a/nba_depth_chart/games.py b/nba_depth_chart/games.py
+--- a/nba_depth_chart/games.py	2026-12-22 16:57:08
++++ b/nba_depth_chart/games.py	2026-12-22 16:57:08
+@@ -16,6 +16,7 @@
+ # blocks, fouls, turnovers)
+ GAME_SCORE = dict(PTS=1.0, FGM=0.4, FGA=-0.7, FTM=0.4, FTA=-0.4, OREB=0.7, DREB=0.3, AST=0.7, STL=1.0, BLK=0.7, PF=-0.4, TOV=-1.0)
+ PLAY = ["minutes", "game_score", "plus_minus"]  # what ``rosters`` takes from the box score of an available player
++OUT_NOTES = ("DND", "NWT", "INACTIVE")          # box score notes of a player who could not play: did not dress, not with the team, inactive
+ 
+ 
+ def season_of(game_id: str) -> int:
+@@ -23,14 +24,19 @@
+     return 2001 + int(game_id[3:5])
+ 
+ 
+-def rosters(box: pd.DataFrame, inactives: pd.DataFrame) -> pd.DataFrame:
++def rosters(box: pd.DataFrame, inactives: pd.DataFrame, dnp_reason_out: bool = False) -> pd.DataFrame:
+     """game_id, team_id, player_id, available, starter_box, and ``PLAY``: the box score, then the official inactive list, which wins.
+ 
+-    An available player who did not play (a coach's decision) is available; a player the box score marks as not dressed or
+-    inactive is not. ``PLAY``: minutes, game score and plus-minus of an available player (a number the box score lacks is zero),
+-    nan for one who is not available."""
+-    note = box.COMMENT.fillna("").str.strip().str.upper()
+-    out = note.str.startswith(("DND", "NWT", "INACTIVE")) & ~(box.MIN.fillna(0) > 0)
++    A player the box score marks as not dressed, not with the team or inactive is not available. With ``dnp_reason_out`` (the charts
++    fitted from 21 December 2026), neither is one it marks DNP for a reason other than the coach's decision: injury or illness, rest,
++    suspension, personal reasons, a trade (the rows the hub's game_roster_status marks dnp with such a reason). Without it, as in the
++    charts fitted before, any DNP is the coach's decision. A player who did not play by the coach's decision is available, and so is
++    anyone who played, whatever the note. ``PLAY``: minutes, game score and plus-minus of an available player (a number the box score
++    lacks is zero), nan for one who is not available."""
++    note = box.COMMENT.fillna("").str.strip().str.upper(); out = note.str.startswith(OUT_NOTES)
++    if dnp_reason_out:
++        out |= note.str.startswith("DNP") & ~note.str.contains("COACH")
++    out &= ~(box.MIN.fillna(0) > 0)
+     num = lambda c: pd.to_numeric(box[c], errors="coerce").fillna(0.0)                                                    # noqa: E731
+     a = pd.DataFrame(dict(game_id=box.GAME_ID, team_id=box.TEAM_ID, player_id=box.PERSON_ID, available=~out,
+                           starter_box=box.POSITION.fillna("").str.strip() != "", minutes=num("MIN"),
+diff -ruN a/nba_depth_chart/tables.py b/nba_depth_chart/tables.py
+--- a/nba_depth_chart/tables.py	2026-12-22 16:57:08
++++ b/nba_depth_chart/tables.py	2026-12-22 16:57:08
+@@ -10,7 +10,7 @@
+ 
+ The tables carry the inputs of the chart they are written with: its features and vacancy inputs. A chart fitted before an input
+ existed has no column for it, and one fitted before the pair's own history none of ``history_pairs``: its tables are the ones it
+-wrote then."""
++wrote then. The rows must come from a walk with the chart's own rule of who was available (``build.Inputs.walk``)."""
+ from __future__ import annotations
+ 
+ import numpy as np

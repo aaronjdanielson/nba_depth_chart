@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-REPO = str(Path(__file__).resolve().parents[3])
+REPO = str(Path(__file__).resolve().parents[1])
 sys.path.insert(0, REPO)
 from nba_depth_chart import chart as C  # noqa: E402
 from nba_depth_chart.build import Inputs, version_dir  # noqa: E402
