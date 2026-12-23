@@ -41,12 +41,12 @@ When one starter is missing and the other four start, the player `20 Dec.` ranks
 play` gives the same, `19 Dec.` 54.5% and `plain` 46.0%. Counted correctly with the same weights, `20 Dec.` scores 1.229 and `recent
 play` 1.194: most of the fall is measurement, as the labels were wrong.
 
-The nightly update takes about a minute and writes `history`, `history_pairs`, `current` and `replacements` to the hub's handoff
-folder, about 73 MB a build.
+The nightly update takes one to two and a half minutes and writes `history`, `history_pairs`, `current`, `replacements` and the
+entry law's three tables to the hub's handoff folder, about 187 MB a build.
 
-Who comes in when starters leave the court during a game: the entry law (`entry.py`), fitted as `2026-12-23_entry` and not in service.
-On 2024-25 its log loss is 0.945 against 1.237 for the fill rates alone (−0.292, 90% interval −0.303 to −0.280). In service, each
-build would add `entries`: for every team's next game, the chance each player comes in when each starter leaves.
+The entry law (`entry.py`, `2026-12-23_entry`, in service since 23 December 2026) says who comes in when starters leave the court.
+On 2024-25 its log loss is 0.945 against 1.237 for the fill rates alone (−0.292, 90% interval −0.303 to −0.280). `entries` holds
+its chances before each team's next game, and `history_replacements` and `history_own` its scores before every played game.
 
 ## Known gaps
 

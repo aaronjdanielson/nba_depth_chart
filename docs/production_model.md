@@ -210,6 +210,48 @@ Log loss: the mean of −log P of the five that started. Five right: the most li
 | 2024-25 season: all five there, five changed | 552 | 1.8300 | 50.9% | 4.475 |
 | 2024-25 season: all five there, unchanged | 1,131 | 0.1585 | 97.7% | 4.976 |
 
+## Who comes in: the entry law
+
+| | |
+|---|---|
+| version | `2026-12-23_entry` |
+| in service since | 2026-12-23 18:23 UTC |
+| decided | who comes in when starters leave the court during a game: on 2024-25 log loss 0.945 against 1.237 for the fill rates alone (-0.292, 90% interval -0.303 to -0.280), the set that came in the most likely one 66.7% of the time against 61.3%; builds add entries, history_replacements and history_own, which the rotation model's in-game step reads; the user's decision of 23 December 2026 |
+| weights | `artifacts/entry/2026-12-23_entry/entry.json`, sha256 `1b3763e1c96e01ca18c31c9021f00097ab0fc1b12a642ce6a6f8952a7701b24c` |
+| fitted | 2026-12-23 15:14 UTC, code `2730ab6b4ecd` on commit `4193759` with uncommitted changes, with the walk of the chart `2026-12-22_last_game` |
+
+When the starters Out leave the five on court C for the first time in a game, as many come in from the bench B, the available players who did not start and are not on court. Every set I of |Out| players of B comes in with probability
+
+    P(In = I | Out, C, A) = exp Σ_{j ∈ I} s_j / Σ_{I' ⊆ B, |I'| = |Out|} exp Σ_{j ∈ I'} s_j
+    s_j = Σ_{i ∈ Out} w · leave_ij  +  Σ_{c ∈ C − Out} w · stay_jc  +  w · own_j
+
+Its inputs are counted before the game by the walk of the chart above, with its numbers. The 13 weights are learned once, by penalised maximum likelihood over every set that could have come in (ridge λ = 0.001), with `scipy.optimize.minimize`, L-BFGS-B, from zero with the exact gradient, from the 37,234 times a starter left the court for the first time in a regulation game of 2018-19 to 2023-24; it converged in 45 steps. Left out (counted over every season read): 11,901 a starter or an unavailable player came in; 5,071 a period begins. `scripts/fit_entry.py` fits and stores a version; the nightly tables give, for each team's next game, every input, the three parts of s_j and the chance each player comes in when a starter of the most likely five leaves (`entries`); and, for every played game, the three parts as they stood before it (`history_replacements`, `history_own`).
+
+Log loss: the mean of −log P of the set that came in. The counted graph: the fill rates alone, shared out over the bench. The interval is for the difference, from 2,000 resamples of team-games.
+
+| scored on | events | log loss | set right | counted graph | its set right | difference | 90% interval |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 2023-24, fitted to 2018-19 to 2022-23 | 6,062 | 0.9066 | 69.9% | 1.1885 | 65.8% | -0.2819 | -0.2934 to -0.2701 |
+| 2024-25, fitted to 2018-19 to 2023-24 | 6,032 | 0.9452 | 66.7% | 1.2367 | 61.3% | -0.2915 | -0.3031 to -0.2795 |
+
+### Learned parameters (13)
+
+| | name in entry.json | input | weight | exact |
+|---:|---|---|---:|---|
+| 1 | `fill` | Σ over the starters who leave, i: log of the rate at which j has taken i's place when i went out with j on the bench | +0.644 | `+0.6444100850575516` |
+| 2 | `near` | Σ over i: closeness of their listed positions, exp(−0.2 × the steps between them) | +0.428 | `+0.42813636491044377` |
+| 3 | `apart` | Σ over i: the share of j's time spent without i, 1 − (seconds together) / (j's seconds + 150) | -0.127 | `-0.12728308001771876` |
+| 4 | `plays_less` | Σ over i: log of the rate at which i has played longer than j | +0.163 | `+0.16303820092813742` |
+| 5 | `edge` | Σ over i: the depth edge from i to j, apart × fill × plays_more | +3.576 | `+3.5760448376039395` |
+| 6 | `lift` | Σ over the players who stay on court, c: j and c on court together more than their minutes alone would give | +0.309 | `+0.3087537691625039` |
+| 7 | `conflict` | Σ over c: closeness of position × how seldom j and c are on court together | -0.660 | `-0.6601364364241467` |
+| 8 | `bigs` | 1 for a big j × the bigs who stay on court | -0.362 | `-0.36227336084753997` |
+| 9 | `guards` | 1 for a guard j × the guards who stay on court | +0.010 | `+0.009626835845645386` |
+| 10 | `minutes_long_48` | long average of minutes a game, divided by 48 (own) | +0.453 | `+0.45276923875483976` |
+| 11 | `start_long_logit` | log-odds of the long start rate (time constant 25 games), the rate kept within 0.01 and 0.99 (own) | +0.019 | `+0.019023964962159863` |
+| 12 | `played_long` | long share of available games in which the player played (own) | -0.310 | `-0.31025707696278615` |
+| 13 | `minutes_short_48` | short average of minutes a game, divided by 48 (own) | +3.732 | `+3.7322161654712755` |
+
 ## Inputs read
 
 The hub's tables and files as `scripts/fit.py` read them, to fit and to score.

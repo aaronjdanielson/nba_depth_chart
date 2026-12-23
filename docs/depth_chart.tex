@@ -69,7 +69,7 @@
 In service since 22 December 2026: \code{2026-12-22_last_game} \enspace | \enspace before it: \code{2026-12-20_depth_edge}\\
 Beside them: \code{2026-12-20_recent_play}; with who could play corrected, \code{2026-12-21_depth_edge_availability}\\
 and \code{2026-12-21_recent_play_availability}\\
-Fitted, not in service: the entry law \code{2026-12-23_entry}}
+Beside the chart in service since 23 December 2026: the entry law \code{2026-12-23_entry}}
 
 \begin{keypoint}
 Before each game the model does three things for each team.
@@ -99,7 +99,7 @@ for the chart of 20 December to 1.102 for the chart of 22 December (Section~\ref
 \code{2026-12-21_recent_play_availability} are the forms of 20 December with who could play corrected. The rotation model's reader refuses a build of a chart
 other than the one its law was fitted on, until it is refitted (Section~\ref{sec:use}).
 \code{docs/production_model.md} gives every learned parameter of the chart in service to the last digit, and how it was trained.
-Section~\ref{sec:entry} adds the other half of the graph, fitted and not yet in service: who comes in when a starter goes out during a
+Section~\ref{sec:entry} adds the other half of the graph, in service since 23 December 2026: who comes in when a starter goes out during a
 game (\code{2026-12-23_entry}).
 
 \section{What is known before a game}
@@ -713,7 +713,7 @@ scores to the fourth decimal; fitted to 2022--23 and before, it scores 0.871155 
 \label{sec:entry}
 The chart says who starts. Once the game is on, the question is who comes in when a starter goes out. The fill rates of Section~\ref{sec:graph}
 count it one edge at a time. The entry law (\code{entry.py}) weighs every edge against the others, against each bench player's own record, and
-against who stays on court. It is fitted and stored (\code{2026-12-23_entry}), and not yet in service.
+against who stays on court. It is fitted and stored (\code{2026-12-23_entry}), and in service since 23 December 2026.
 
 Starters leave the court for the first time in a game, alone or with others: the set $O$ leaves the five on court $C$. As many come in from the bench
 $B$, the available players who did not start and are not on court. Every set $I\subseteq B$ of $|O|$ players comes in with probability
@@ -804,7 +804,7 @@ start with and without $i$ (\code{p_start_in}, \code{p_start_in_without_out}). \
 coming in when $i$ leaves and when $i$ stays, the three parts of $s_j$ (\code{leave_score}, \code{stay_score}, \code{own_score}), and the chance that $j$ comes in
 when $i$ leaves the most likely starting five alone (\code{p_enter}). \\
 \code{entry.json} & & Only with an entry law in service: its weights and numbers. \\
-\code{history_replacements.parquet} & game, team, ordered pair of available players & Only with an entry law in service. Before the game: the parts
+\code{history_}\allowbreak\code{replacements.parquet} & game, team, ordered pair of available players & Only with an entry law in service. Before the game: the parts
 \code{leave_score} and \code{stay_score} of $s_j$ for $j$ coming in when $i$ leaves and when $i$ stays, and \code{fill}, \code{plays_more}, \code{apart}, the
 edge from $i$ to $j$ (\code{depth_edge_directed}) and the counts \code{fills} and \code{openings}, the last six in single precision. \\
 \code{history_own.parquet} & game, team, available player & Only with an entry law in service. Before the game: the third part of $s_j$ (\code{own_score}). \\

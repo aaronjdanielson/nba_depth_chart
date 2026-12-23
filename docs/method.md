@@ -808,10 +808,14 @@ on court and ESPN's availability, ESPN's next player at the position is the law'
 first two for 73%; the counted graph's first choice is ESPN's for 45%. ESPN lists players by position, not by who comes in first, so
 this describes the two; it does not score either.
 
-**In the package, not in service.** `scripts/fit_entry.py` fits and stores a version under `artifacts/entry/`, and
+**In service since 23 December 2026.** `scripts/fit_entry.py` fits and stores a version under `artifacts/entry/`, and
 `scripts/promote.py --entry` puts one in service beside the chart whose numbers it was counted with. Only then does the nightly add
-`entries.parquet` and `entry.json` (below). A trial build in scratch with `2026-12-23_entry` in service wrote the other four tables of
-the hub's build of 23 December value for value, and `entries` with 8,738 rows; the chances of each of the 150 starters add up to one.
+`entries.parquet`, `history_replacements.parquet`, `history_own.parquet` and `entry.json` (below). `2026-12-23_entry` went in service on
+the user's decision of 23 December 2026, for the rotation model's in-game step, which reads the law's scores before every played game.
+A trial build in scratch with it in service wrote the other four tables of the hub's build of 23 December value for value. It also wrote
+`entries` with 8,738 rows, in which the chances of each of the 150 starters add up to one. The two in-game tables had 2,939,362 and
+250,453 rows, equal value for value to the tables the rotation model had measured on. The hub declared the three tables before the law
+was put in service.
 
 ## A player's standing, given who is available (22 and 23 December 2026)
 
