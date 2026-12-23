@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pandas as pd
 
 from nba_depth_chart import hub
 from nba_depth_chart.chart import Chart
+from nba_depth_chart.entry import Entry, Event, game_events
 from nba_depth_chart.games import Listings, rosters
 from nba_depth_chart.history import History, Row, load_games, walk
 from nba_depth_chart.provenance import REPO, file_sha256
@@ -39,11 +41,24 @@ class Inputs:
         h = History(Listings(self.seasons, self.directory), constants)
         return list(walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h)), h
 
+    def events(self, dnp_reason_out: bool, constants: dict, left_out: Counter | None = None) -> list[Event]:
+        """The entry law's events of every played game (``entry.game_events``), from the walk ``walk`` makes with the same
+        arguments. ``constants``: all of a chart's numbers (``Chart.constants``)."""
+        h = History(Listings(self.seasons, self.directory), constants)
+        return [e for r, g in walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h, with_games=True)
+                for e in game_events(r, g, constants, left_out)]
 
-def version_dir(version: str) -> Path:
-    return ARTIFACTS / "chart" / version
+
+def version_dir(version: str, output: str = "chart") -> Path:
+    return ARTIFACTS / output / version
 
 
 def in_service() -> tuple[str, Chart]:
     version = json.loads(IN_SERVICE.read_text())["version"]
     return version, Chart.load(version_dir(version) / "chart.json")
+
+
+def entry_in_service() -> tuple[str, Entry] | None:
+    """The entry law in service and its version; None until one is promoted."""
+    d = json.loads(IN_SERVICE.read_text()).get("entry")
+    return None if d is None else (d["version"], Entry.load(version_dir(d["version"], "entry") / "entry.json"))

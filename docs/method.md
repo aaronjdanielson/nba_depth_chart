@@ -771,6 +771,108 @@ After it, the nightly run, made in scratch as the hub runs it, wrote the trial b
 The scripts are kept in `experiments/avenues/`. `rounds.sh` runs them in order, with the run names of the tables. They run against the
 package as it stood during the search: commit 539151c with the availability rule of 21 December (`experiments/package_21_december.patch`).
 
+## Who comes in during a game (23 December 2026)
+
+The chart says who starts. The other half of the graph is who comes in when a starter goes out, given who started and who is
+available: P(j comes in | i started, j did not, a set S with i in it leaves the court, A). The fill rates count it edge by edge; the
+entry law (`entry.py`, the specification's "Who comes in during a game") weighs the edges against one another, against the bench
+player's own record and against who stays on court.
+
+**Events.** Every time in regulation that at least one starter leaves the court for the first time, with five on court before and
+after, as many coming in as leaving, all of them from the bench (available, did not start, not on court), and a bench of at most 13.
+There are 37,234 in 2018-19 to 2023-24 and 6,032 in 2024-25. Left out over the seven seasons: 11,901 in which a starter came back in
+or a player who was not available came in, and 5,071 changes as a period began (the starter's exit still counts as the first).
+
+**Forms, on the 6,062 events of 2023-24** (fitted to 2018-19 to 2022-23):
+
+| form | log loss | set right |
+|---|---:|---:|
+| the counted graph: the fill rates, shared out over the bench | 1.1885 | 65.8% |
+| fill alone, its weight fitted (+1.51) | 1.1084 | 65.8% |
+| the graph: fill, near, apart, plays less, edge | 1.0506 | 66.8% |
+| all thirteen inputs: the graph, who stays on court, the bench player's own record | 0.9066 | 69.9% |
+
+All thirteen against the counted graph: −0.282 [−0.293, −0.270], from 2,000 resamples of team-games.
+
+**Confirmation on 2024-25** (fitted to 2018-19 to 2023-24): 0.9452 against 1.2367, −0.292 [−0.303, −0.280]; the set that came in is
+the most likely one 66.7% of the time, against 61.3%. The geometric-mean chance of the set that came in rises from 29.0% to 38.9%.
+`scripts/fit_entry.py` gives both figures and stored the second fit as `2026-12-23_entry`.
+
+**What carries it.** The depth edge from the starter who leaves (+3.58) and the bench player's minutes in the last two games
+(+3.73 per 48 minutes): coaches send in the player directly behind, and whoever has been playing. The fill rate (+0.64) and closeness of
+position (+0.43) still count beside them. Who stays on court matters: lift +0.31, conflict −0.66, and a second big is less likely to
+come in while bigs stay (−0.36).
+
+**Against ESPN's charts of 22 December 2026** (no outcomes; the weights fitted to 2022-23; `experiments/entry_law.py`). With ESPN's five
+on court and ESPN's availability, ESPN's next player at the position is the law's first choice for 40% of 149 starters and among its
+first two for 73%; the counted graph's first choice is ESPN's for 45%. ESPN lists players by position, not by who comes in first, so
+this describes the two; it does not score either.
+
+**In the package, not in service.** `scripts/fit_entry.py` fits and stores a version under `artifacts/entry/`, and
+`scripts/promote.py --entry` puts one in service beside the chart whose numbers it was counted with. Only then does the nightly add
+`entries.parquet` and `entry.json` (below). A trial build in scratch with `2026-12-23_entry` in service wrote the other four tables of
+the hub's build of 23 December value for value, and `entries` with 8,738 rows; the chances of each of the 150 starters add up to one.
+
+## A player's standing, given who is available (22 and 23 December 2026)
+
+The chart conditions on who is available, but it also leans on the team's last game. On 21 December Cameron Boozer came back from an
+absence and came off the bench. Before the next game the chart gave him 0.06 to start, though he had started 16 of the 17 games he was
+available for, and by the chart's own measures of play he is Memphis's best player. The aim is to learn how a player's chance to start
+depends on who is available. Two ways of leaning on a player's standing instead of the last game were tried. Each was chosen on 2023-24,
+fitted to 2018-19 to 2022-23, against the form in service, which scores 0.8712 there.
+
+**The settled five** (`experiments/settled_five.py`). In place of the last game's starters, the five listed players with the highest
+long start rates, available or not, anchor the vacancy inputs, the pairs and the five. S1 keeps only inputs of standing (long start
+rate and minutes with their shapes, share played, season start share, game score, long plus-minus, new team); S2 adds the short start
+rate, minutes and plus-minus.
+
+| form | log loss | five right | availability changed (1,575) | unchanged (885) | ESPN's five, of 30 | Boozer: ESPN's availability, everyone |
+|---|---:|---:|---:|---:|---:|---|
+| the form in service | **0.8712** | 76.8% | 1.1282 | 0.4136 | 22 | 0.068, 0.176 |
+| S2 | 0.9656 | 73.4% | 1.2244 | 0.5052 | 19 | 0.179, 0.314 |
+| S1 | 1.1001 | 71.6% | 1.3676 | 0.6240 | 19 | 0.384, 0.833 |
+
+**Standing learned from the team's own games** (`experiments/standing.py`). The theory's θ_i, learned before every game: each
+player of a team-season gets a number b_i that maximises Σ_h φ^(t−1−h) log P(S_h | A_h; u_h + Z b) − λ/2 |b|² over the season's earlier
+complete games h. Here u_h is a shared law's log chance of every five of game h's available players, and the law before game t adds b.
+A bench game is then one game among the earlier ones, and starts made while a regular was out are explained by the absence. Three
+shared laws were tried: P-a, strength only (long minutes and their shapes, share played, game score, long plus-minus, new team, back
+from an absence); P-b, P-a and the long and season start rates; P-c, the form in service. P-a and P-b have no vacancy input and nothing
+of the last game. Each was tried with λ of 0.1, 0.3, 1 and 3, and φ of 0.85, 0.95 and 1:
+
+| shared law | alone | with b, best | λ, φ | against the form in service [90%] |
+|---|---:|---:|---|---|
+| P-a | 1.3696 | 1.0006 | 0.3, 0.85 | +0.129 [+0.109, +0.151] |
+| P-b | 1.2473 | 0.9864 | 0.3, 0.85 | +0.115 [+0.095, +0.136] |
+| P-c (in service) | 0.8712 | **0.8588** | 3, 1 | −0.012 [−0.018, −0.006] |
+
+Learned from the team's own games, a player's standing is far worse at saying who starts next than the chart (0.99 against 0.87),
+and the best recency was the strongest tried (φ = 0.85). On top of the chart in service it gained 0.012 on 2023-24. Confirmed once on
+2024-25 (fitted to 2018-19 to 2023-24), it did not hold: 1.1006 against 1.1016, −0.001 [−0.007, +0.005], the five right 71.4% against
+70.8%. Boozer's number was +0.08, and his chance stayed at 0.05 (0.14 with everyone available).
+
+**What it says.** For the next game, the last games say more than a season's standing does. The chart's inputs already hold the
+standing: what the team's own games add to them is not confirmed. The settled law does give the depth chart of a team at rest (S1 gives
+Boozer 0.83 with everyone available), but it is a worse forecast of the next game, by 0.23 on 2023-24. Neither was kept.
+
+**How much better, 19 to 23 December 2026.** Every stored chart scored on the same 2,460 openings of 2024-25, who could play counted
+as corrected on 21 December, each chart with its own numbers (`experiments/score_all_versions.py`; differences against the chart before,
+[90%] from 2,000 resamples of games):
+
+| chart | log loss | change [90%] | five right | geometric-mean chance of the five that started |
+|---|---:|---|---:|---:|
+| plain (the rotation model's, December 2026) | 1.4272 | | 64.7% | 24.0% |
+| 19 December: recent minutes, the replacement history | 1.3182 | −0.109 [−0.128, −0.091] | 67.2% | 26.8% |
+| 20 December: the pair's own history, like games | 1.2285 | −0.090 [−0.105, −0.075] | 69.6% | 29.3% |
+| recent play | 1.1940 | −0.035 [−0.041, −0.028] | 69.8% | 30.3% |
+| recent play, refitted with who could play corrected | 1.1833 | −0.011 | 69.8% | 30.6% |
+| 22 December, in service | **1.1016** | −0.082 [−0.097, −0.067] | 70.8% | 33.2% |
+
+From plain to the chart in service: −0.326 [−0.354, −0.298], and the five right +6.1 points [+5.0, +7.3]. With a starter of the last
+game missing (777 openings) the loss falls from 2.569 to 1.957, the five is right 45.8% of the time against 32.8%, and the chance of the
+five that started nearly doubles (7.7% to 14.1%). With all five there and the five changed (552): 2.148 to 1.830, 44.4% to 50.9%. With
+the five unchanged (1,131): 0.291 to 0.159, 96.5% to 97.7%.
+
 ## Outputs
 
 One directory per build, `<last game date>_<hash of inputs, weights and code>`, in the hub's handoff folder.
@@ -784,6 +886,19 @@ One directory per build, `<last game date>_<hash of inputs, weights and code>`, 
 | `chart.json` | | the weights, the fixed numbers of the formulas, and who counted as available (`constants`) |
 
 In `current` and `replacements` the opponent's terms are left out.
+
+With an entry law in service (`scripts/promote.py --entry`), each build adds `entries.parquet`, one row per team and ordered pair
+(out, in) before the team's next game: the entry law's inputs, the three parts of the score and the chance that `in` comes in when `out`
+leaves the most likely starting five (`p_enter`), and `entry.json`, its weights and numbers. `tables.entries_table` defines the columns.
+It also adds the law's scores before every played game, for a reader who replays who comes in during it (`tables.in_game_tables`):
+
+| file | key | holds |
+|---|---|---|
+| `history_replacements.parquet` | game_id, team_id, out_person_id, in_person_id | for every ordered pair of available players: `leave_score` and `stay_score`, and `fill`, `plays_more`, `apart`, `depth_edge_directed`, `fills`, `openings` (float32) |
+| `history_own.parquet` | game_id, team_id, person_id | for every available player: `own_score` |
+
+With the five on court C and the players Out leaving it, s_in = Σ over Out of `leave_score`(out, in) + Σ over C − Out of
+`stay_score`(c, in) + `own_score`(in), as in `entries`. The two make a build about 187 MB, against 73 MB without them.
 
 The files follow the chart. With a chart fitted before an input existed, a build is what that chart wrote then:
 

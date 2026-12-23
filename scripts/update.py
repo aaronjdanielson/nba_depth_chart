@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """The one entry point the hub runs nightly: bring the depth chart up to every game played before today.
 
-Writes one version directory (history, current, replacements, the weights, provenance.json; and history_pairs when the chart
-in service weighs a pair's own history) into this spoke's handoff folder and last_run.json beside them. Who was available, and the
-numbers the games are walked with, are the chart's own (``Chart.dnp_reason_out``, ``Chart.constants``). Does nothing when neither
-the inputs, the weights nor the code have changed. Exits 1 on failure."""
+Writes one version directory (history, current, replacements, the weights, provenance.json; history_pairs when the chart in
+service weighs a pair's own history; entries, history_replacements, history_own and the entry law's weights when an entry law is in
+service) into this spoke's handoff
+folder and last_run.json beside them. Who was available, and the numbers the games are walked with, are the chart's own
+(``Chart.dnp_reason_out``, ``Chart.constants``). Does nothing when neither the inputs, the weights nor the code have changed. Exits 1
+on failure."""
 import hashlib
 import json
 import shutil
@@ -15,30 +17,41 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nba_depth_chart import provenance  # noqa: E402
-from nba_depth_chart.build import Inputs, in_service, version_dir  # noqa: E402
+from nba_depth_chart.build import Inputs, entry_in_service, in_service, version_dir  # noqa: E402
 from nba_depth_chart.hub import OUT  # noqa: E402
-from nba_depth_chart.tables import check, current_tables, history_table, next_rows, pairs_table  # noqa: E402
+from nba_depth_chart.tables import check, current_tables, entries_table, history_table, in_game_tables, next_rows, pairs_table  # noqa: E402
 
 
 def build() -> tuple[str, bool]:
     """(version, whether it is new)"""
-    name, chart = in_service(); inputs = Inputs.read(date.today().isoformat()); seen = inputs.described(); weights = version_dir(name) / "chart.json"
-    seen.append(dict(name=f"artifacts/chart/{name}/chart.json", sha256=provenance.file_sha256(weights)))
+    name, chart = in_service(); law = entry_in_service(); inputs = Inputs.read(date.today().isoformat()); seen = inputs.described()
+    weights = {"chart.json": (f"artifacts/chart/{name}/chart.json", version_dir(name) / "chart.json")}
+    if law is not None:
+        if (law[1].constants, law[1].dnp_reason_out) != (chart.constants, chart.dnp_reason_out):
+            raise ValueError(f"the entry law {law[0]} was not counted with the numbers of the chart {name}")
+        weights["entry.json"] = (f"artifacts/entry/{law[0]}/entry.json", version_dir(law[0], "entry") / "entry.json")
+    seen += [dict(name=n, sha256=provenance.file_sha256(f)) for n, f in weights.values()]
     key = hashlib.sha256(json.dumps([seen, provenance.code()["tree_sha256"]], sort_keys=True).encode()).hexdigest()[:12]
     version = f"{inputs.games.game_date.max():%Y-%m-%d}_{key}"; to = OUT / version
     if (to / provenance.FILE).exists():
         return version, False
     rows, history = inputs.walk(chart.dnp_reason_out, chart.constants); tables = {"history": history_table(chart, rows)}
-    tables["current"], tables["replacements"] = current_tables(chart, next_rows(history, rows))
+    nxt = next_rows(history, rows); tables["current"], tables["replacements"] = current_tables(chart, nxt)
     if chart.pair_history:
         tables["history_pairs"] = pairs_table(rows, chart.constants)
+    if law is not None:
+        tables["entries"] = entries_table(law[1], chart, nxt); tables["history_replacements"], tables["history_own"] = in_game_tables(law[1], rows)
     check(tables)
     tmp = OUT / f".{version}.partial"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
     for n, d in tables.items():
         d.to_parquet(tmp / f"{n}.parquet", index=False)
-    shutil.copy2(weights, tmp / "chart.json")
-    provenance.write(tmp, spoke="nba_depth_chart", output="nba_depth_chart", version=version, inputs=seen, settings=dict(chart=name, last_game_date=f"{inputs.games.game_date.max():%Y-%m-%d}", rows={n: len(d) for n, d in tables.items()}),
-                     scores=json.loads((version_dir(name) / provenance.FILE).read_text())["scores"])
+    for n, (_, f) in weights.items():
+        shutil.copy2(f, tmp / n)
+    settings = dict(chart=name, **({} if law is None else dict(entry=law[0])), last_game_date=f"{inputs.games.game_date.max():%Y-%m-%d}", rows={n: len(d) for n, d in tables.items()})
+    scores = json.loads((version_dir(name) / provenance.FILE).read_text())["scores"]
+    if law is not None:
+        scores = {**scores, **{f"entry law, {k}": v for k, v in json.loads((version_dir(law[0], "entry") / provenance.FILE).read_text())["scores"].items()}}
+    provenance.write(tmp, spoke="nba_depth_chart", output="nba_depth_chart", version=version, inputs=seen, settings=settings, scores=scores)
     tmp.rename(to)
     return version, True
 

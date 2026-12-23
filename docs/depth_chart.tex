@@ -52,7 +52,7 @@
 \fancyhf{}
 \fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
 \fancyhead[R]{\small\sffamily\color{muted}Model specification}
-\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 22 December 2026}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 23 December 2026}
 \fancyfoot[R]{\small\sffamily\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -65,10 +65,11 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Specification of \code{nba_depth_chart} \enspace | \enspace 22 December 2026\\
+{\small Specification of \code{nba_depth_chart} \enspace | \enspace 23 December 2026\\
 In service since 22 December 2026: \code{2026-12-22_last_game} \enspace | \enspace before it: \code{2026-12-20_depth_edge}\\
 Beside them: \code{2026-12-20_recent_play}; with who could play corrected, \code{2026-12-21_depth_edge_availability}\\
-and \code{2026-12-21_recent_play_availability}}
+and \code{2026-12-21_recent_play_availability}\\
+Fitted, not in service: the entry law \code{2026-12-23_entry}}
 
 \begin{keypoint}
 Before each game the model does three things for each team.
@@ -98,6 +99,8 @@ for the chart of 20 December to 1.102 for the chart of 22 December (Section~\ref
 \code{2026-12-21_recent_play_availability} are the forms of 20 December with who could play corrected. The rotation model's reader refuses a build of a chart
 other than the one its law was fitted on, until it is refitted (Section~\ref{sec:use}).
 \code{docs/production_model.md} gives every learned parameter of the chart in service to the last digit, and how it was trained.
+Section~\ref{sec:entry} adds the other half of the graph, fitted and not yet in service: who comes in when a starter goes out during a
+game (\code{2026-12-23_entry}).
 
 \section{What is known before a game}
 \label{sec:inputs}
@@ -706,6 +709,81 @@ of the whole, and it is not blind to the ideas: it has now confirmed four forms 
 scores to the fourth decimal; fitted to 2022--23 and before, it scores 0.871155 on 2023--24, as the search did.
 \end{itemize}
 
+\section{Who comes in during a game}
+\label{sec:entry}
+The chart says who starts. Once the game is on, the question is who comes in when a starter goes out. The fill rates of Section~\ref{sec:graph}
+count it one edge at a time. The entry law (\code{entry.py}) weighs every edge against the others, against each bench player's own record, and
+against who stays on court. It is fitted and stored (\code{2026-12-23_entry}), and not yet in service.
+
+Starters leave the court for the first time in a game, alone or with others: the set $O$ leaves the five on court $C$. As many come in from the bench
+$B$, the available players who did not start and are not on court. Every set $I\subseteq B$ of $|O|$ players comes in with probability
+\begin{equation}\label{eq:entry}
+ P(I\mid O,C,A)=\frac{\exp\sum_{j\in I}s_j}{\sum_{I'\subseteq B,\ |I'|=|O|}\exp\sum_{j\in I'}s_j},\qquad
+ s_j=\sum_{i\in O}w^\top x^{\mathrm{leave}}_{ij}+\sum_{c\in C\setminus O}w^\top x^{\mathrm{stay}}_{jc}+w^\top x^{\mathrm{own}}_{j} .
+\end{equation}
+When one starter $i$ leaves alone, this is a softmax over the bench, $P(j\mid i)=e^{s_j}/\sum_{k\in B}e^{s_k}$: the chance that $j$ comes in, given that $i$
+started, $j$ did not, and who is available. The inputs are counted before the game by the walk of the chart in service, with its numbers
+(Section~\ref{sec:numbers}). As in the chart, the graph is counted and only the thirteen weights are learned:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lL{0.17\linewidth}Yr@{}}
+\toprule
+& Input & For $j$ on the bench & Weight \\
+\midrule
+Leave & fill & $\log\mathrm{fill}_{ij}$ (Equation~\ref{eq:fill}) & $+0.644$ \\
+$(i\in O)$ & near & $\kappa_{ij}$: closeness of their positions & $+0.428$ \\
+& apart & $a_{ij}$: the share of $j$'s time spent without $i$ (Equation~\ref{eq:apart}) & $-0.127$ \\
+& plays less & $\log\mu_{ij}$: the rate at which $i$ has played longer than $j$ & $+0.163$ \\
+& edge & $e_{ij}=a_{ij}\,\mathrm{fill}_{ij}\,\mu_{ij}$: how far $j$ stands behind $i$ & $+3.576$ \\
+\midrule
+Stay & lift & $\mathrm{lift}_{jc}$ (Equation~\ref{eq:lift}) & $+0.309$ \\
+$(c\in C\setminus O)$ & conflict & $\mathrm{conf}_{jc}$ (Equation~\ref{eq:conflict}) & $-0.660$ \\
+& bigs & both bigs & $-0.362$ \\
+& guards & both guards & $+0.010$ \\
+\midrule
+Own & minutes, long & $j$'s long minutes a game / 48 & $+0.453$ \\
+& start rate & log-odds of $j$'s long start rate & $+0.019$ \\
+& played & $j$'s long share of available games played & $-0.310$ \\
+& minutes, short & $j$'s short minutes a game / 48 (time constant two games) & $+3.732$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Events and fit.} An event is a time in regulation when at least one starter leaves the court for the first time, with five on court before and after,
+as many coming in as leaving, all of them from the bench, and a bench of at most 13; every set of the bench of the right size is then counted. In 2018--19 to
+2024--25 there are 43,266 such events. Two kinds of change are left out. In 11,901, a starter came back in, or a player who was not available came in. In 5,071,
+the change came as a period began, when the coach chooses a new five rather than a substitute (the starter's exit still counts as the first). The weights
+maximise $\sum_e\log P(I_e\mid O_e,C_e,A_e)-\tfrac{\lambda}{2}\|w\|^2$, with $\lambda=10^{-3}$, from zero by L-BFGS-B with the exact gradient
+(\code{scripts/fit_entry.py}). The objective is convex.
+
+\textbf{Results.} The form was chosen on 2023--24, fitted to 2018--19 to 2022--23. Fitted to 2023--24 as well, it was scored once on 2024--25.
+The baseline is the counted graph alone: the fill rates, shared out over tonight's bench.
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrrrl@{}}
+\toprule
+Scored on & Events & \multicolumn{2}{c}{Log loss} & \multicolumn{2}{c}{Set right} & Change (90\% interval) \\
+& & counted & entry law & counted & entry law & \\
+\midrule
+2023--24 (where the form was chosen) & 6,062 & 1.1885 & 0.9066 & 65.8\% & 69.9\% & $-0.282$ ($-0.293$ to $-0.270$) \\
+2024--25 (the confirmation) & 6,032 & 1.2367 & \textbf{0.9452} & 61.3\% & 66.7\% & $-0.292$ ($-0.303$ to $-0.280$) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Intervals from 2,000 resamples of team-games. Two smaller forms were tried on 2023--24: the fill rate alone with a weight fitted (1.108), and the five
+inputs of the graph (1.051).}
+
+\begin{itemize}
+\item \textbf{The depth edge and the last games' minutes say most.} A bench player directly behind the starter who leaves, and one who has played in the
+last two games, comes in. Fill and position still count beside them.
+\item \textbf{Who stays matters.} A bench player who has played well beside those on court is likelier to come in, and one of the same position as someone who
+stays is less likely. A second big is less likely to come in while bigs stay on court.
+\item \textbf{It is a law of substitutions, not of the starting five.} It says nothing about who starts; the chart does that.
+\end{itemize}
+
 \section{What is stored, and how to use it}
 \label{sec:use}
 Each night's build is one version, named by its last game's date and a hash of its inputs, weights and code.
@@ -722,6 +800,14 @@ File & One row per & Holds \\
 \code{replacements.parquet} & team, ordered pair & Both graphs: the counted edges of Section~\ref{sec:graph} and the sums behind them, and $j$'s chance to
 start with and without $i$ (\code{p_start_in}, \code{p_start_in_without_out}). \\
 \code{chart.json} & & The weights, the fixed numbers of the formulas, and who counted as available (\code{constants}). \\
+\code{entries.parquet} & team, ordered pair & Only with an entry law in service. Before the team's next game: the inputs of Equation~\eqref{eq:entry} for $j$
+coming in when $i$ leaves and when $i$ stays, the three parts of $s_j$ (\code{leave_score}, \code{stay_score}, \code{own_score}), and the chance that $j$ comes in
+when $i$ leaves the most likely starting five alone (\code{p_enter}). \\
+\code{entry.json} & & Only with an entry law in service: its weights and numbers. \\
+\code{history_replacements.parquet} & game, team, ordered pair of available players & Only with an entry law in service. Before the game: the parts
+\code{leave_score} and \code{stay_score} of $s_j$ for $j$ coming in when $i$ leaves and when $i$ stays, and \code{fill}, \code{plays_more}, \code{apart}, the
+edge from $i$ to $j$ (\code{depth_edge_directed}) and the counts \code{fills} and \code{openings}, the last six in single precision. \\
+\code{history_own.parquet} & game, team, available player & Only with an entry law in service. Before the game: the third part of $s_j$ (\code{own_score}). \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -734,6 +820,12 @@ $e_{ij}$, from \code{together}, \code{seconds}, \code{fill} and \code{plays_more
 computes them from \code{position}, \code{height_in} and \code{prev_started}, and from the fives that started the team's earlier rows of the season in
 \code{history.parquet}. Everything it recomputes takes the numbers in the chart's \code{constants}. Recomputing the stored chances first shows whether the
 reader's formula agrees with this one.
+
+\textbf{Who comes in, for any five on court.} With the five $C$ on court and the starters $O$ leaving it, $s_j$ of Equation~\eqref{eq:entry} is
+\code{leave_score} summed over the rows $(i,j)$ of \code{entries.parquet} with $i\in O$, plus \code{stay_score} summed over the rows $(c,j)$ with
+$c\in C\setminus O$, plus \code{own_score}. The stored \code{p_enter} is this law for one starter of the most likely five leaving. For a game already
+played, \code{history_replacements.parquet} and \code{history_own.parquet} hold the same three parts as they stood before it, for any five on court and any
+players leaving it: a reader who replays who came in during the game sums them the same way.
 
 \textbf{The files follow the chart.} A build carries the inputs of the chart it was written with. With a chart fitted before an input existed, the build is the one that
 chart wrote then: the chart of 19 December has no \code{history_pairs.parquet}, no column \code{starts_like_context}, and no \code{depth_edge}, \code{conflict} or \code{lift};

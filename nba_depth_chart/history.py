@@ -267,8 +267,9 @@ class History:
             t.minutes = dict(zip(g.members.tolist(), g.stint_minutes.tolist())) if g.stint_minutes is not None else {}
 
 
-def walk(games, history: History):
-    """Yield a Row for every team-game, date by date; each date's games are taken in after its rows are written."""
+def walk(games, history: History, with_games: bool = False):
+    """Yield a Row for every team-game, date by date; each date's games are taken in after its rows are written. ``with_games``:
+    yield (Row, Game), the game's rotation there until the next date's rows are written."""
     by_date: dict = {}
     for g in games:
         by_date.setdefault(g.date, []).append(g)
@@ -276,8 +277,9 @@ def walk(games, history: History):
         today = sorted(by_date[date], key=lambda g: (g.game_id, g.team_id))
         for g in today:
             F, R, P = history.before(g.team_id, g.season, g.members)
-            yield Row(g.game_id, g.team_id, g.opponent, g.season, g.date, g.members, g.available, F, R, P, g.started if g.complete else None,
-                      history.past(g.team_id, g.season, g.members))
+            r = Row(g.game_id, g.team_id, g.opponent, g.season, g.date, g.members, g.available, F, R, P, g.started if g.complete else None,
+                    history.past(g.team_id, g.season, g.members))
+            yield (r, g) if with_games else r
         for g in today:
             history.add(g)
             g.packed = None                                                                        # not needed again

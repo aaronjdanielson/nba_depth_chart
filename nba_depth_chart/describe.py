@@ -1,8 +1,8 @@
 """The production model in one document, ``docs/production_model.md``: the chart in service, how it was trained, and every learned
 parameter at full precision.
 
-Everything in it is read from this repository: ``artifacts/IN_SERVICE.json`` and the version's ``chart.json`` and ``provenance.json``.
-Nothing is read from the hub. ``scripts/promote.py`` writes it again whenever the chart in service changes; ``scripts/describe.py``
+Everything in it is read from this repository: ``artifacts/IN_SERVICE.json`` and the version's ``chart.json`` and ``provenance.json``,
+and those of the entry law in service, if any. Nothing is read from the hub. ``scripts/promote.py`` writes it again whenever the chart in service changes; ``scripts/describe.py``
 writes it on demand."""
 from __future__ import annotations
 
@@ -103,6 +103,56 @@ CONSTANT_MEANING = {
 }
 
 
+# What each weight of the entry law multiplies, for j on the bench (``entry.py``)
+ENTRY_INPUTS = {
+    "fill": "Σ over the starters who leave, i: log of the rate at which j has taken i's place when i went out with j on the bench",
+    "near": "Σ over i: closeness of their listed positions, exp(−{near_step} × the steps between them)",
+    "apart": "Σ over i: the share of j's time spent without i, 1 − (seconds together) / (j's seconds + {apart_seconds:g})",
+    "plays_less": "Σ over i: log of the rate at which i has played longer than j",
+    "edge": "Σ over i: the depth edge from i to j, apart × fill × plays_more",
+    "lift": "Σ over the players who stay on court, c: j and c on court together more than their minutes alone would give",
+    "conflict": "Σ over c: closeness of position × how seldom j and c are on court together",
+    "bigs": "1 for a big j × the bigs who stay on court",
+    "guards": "1 for a guard j × the guards who stay on court",
+}
+
+
+def _entry(service: dict, artifacts: Path, numbers: dict) -> list[str]:
+    """The section on the entry law in service; none before one is promoted."""
+    from nba_depth_chart import entry as E
+    if "entry" not in service:
+        return []
+    law = service["entry"]; here = artifacts / "entry" / law["version"]; d = json.loads((here / "entry.json").read_text())
+    p = json.loads((here / "provenance.json").read_text()); s = p.get("settings", {}); code = p.get("code", {})
+    out = ["## Who comes in: the entry law", "", "| | |", "|---|---|", f"| version | `{law['version']}` |", f"| in service since | {_when(law['promoted_at'])} |",
+           f"| decided | {law.get('reason', '')} |", f"| weights | `artifacts/entry/{law['version']}/entry.json`, sha256 `{p.get('outputs', {}).get('entry.json', '?')}` |",
+           f"| fitted | {_when(p['created_at'])}, code `{code.get('tree_sha256', '?')[:12]}` on commit `{(code.get('commit') or '?')[:7]}`"
+           f"{' with uncommitted changes' if code.get('dirty') else ''}, with the walk of the chart `{s.get('chart', '?')}` |", "",
+           "When the starters Out leave the five on court C for the first time in a game, as many come in from the bench B, the available players who did "
+           "not start and are not on court. Every set I of |Out| players of B comes in with probability", "",
+           "    P(In = I | Out, C, A) = exp Σ_{j ∈ I} s_j / Σ_{I' ⊆ B, |I'| = |Out|} exp Σ_{j ∈ I'} s_j",
+           "    s_j = Σ_{i ∈ Out} w · leave_ij  +  Σ_{c ∈ C − Out} w · stay_jc  +  w · own_j", "",
+           f"Its inputs are counted before the game by the walk of the chart above, with its numbers. The {len(E.NAMES)} weights are learned once, by "
+           f"penalised maximum likelihood over every set that could have come in (ridge λ = {s.get('ridge', E.RIDGE)}), with `scipy.optimize.minimize`, {E.SOLVER}, "
+           f"from zero with the exact gradient, from the {s.get('n_events', 0):,} times a starter left the court for the first time in a regulation "
+           f"game of {s.get('fitted_to', '?')}; it {'converged' if s.get('converged') else 'did not report convergence'} in {s.get('steps', '?')} steps. "
+           "Left out (counted over every season read): " + "; ".join(f"{v:,} {k}" for k, v in s.get("left_out", {}).items()) + ". "
+           "`scripts/fit_entry.py` fits and stores a version; the nightly tables give, for each team's next game, every input, the three parts of s_j and "
+           "the chance each player comes in when a starter of the most likely five leaves (`entries`); and, for every played game, the three parts as "
+           "they stood before it (`history_replacements`, `history_own`).", ""]
+    sc = p.get("scores", {})
+    if sc:
+        out += ["Log loss: the mean of −log P of the set that came in. The counted graph: the fill rates alone, shared out over the bench. The interval "
+                "is for the difference, from 2,000 resamples of team-games.", "",
+                "| scored on | events | log loss | set right | counted graph | its set right | difference | 90% interval |", "|---|---:|---:|---:|---:|---:|---:|---|"]
+        out += [f"| {k} | {v['n_events']:,} | {v['log_loss']:.4f} | {100 * v['set_right']:.1f}% | {v['counted_log_loss']:.4f} | {100 * v['counted_set_right']:.1f}% | "
+                f"{v['difference']:+.4f} | {v['interval_90'][0]:+.4f} to {v['interval_90'][1]:+.4f} |" for k, v in sc.items()] + [""]
+    out += [f"### Learned parameters ({len(d['weights'])})", "", "| | name in entry.json | input | weight | exact |", "|---:|---|---|---:|---|"]
+    out += [f"| {k + 1} | `{n}` | {ENTRY_INPUTS.get(n, INPUTS.get(n, '')).format(**numbers)}{' (own)' if n in E.OWN else ''} | {v:+.3f} | `{exact(v)}` |"
+            for k, (n, v) in enumerate(d["weights"].items())] + [""]
+    return out
+
+
 def _availability(d: dict) -> str:
     """Who counted as available in the chart's openings and tables."""
     out = d.get("constants", {}).get("dnp_reason_out", False)
@@ -177,7 +227,7 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
             f"| fitted | {_when(p['created_at'])}, code `{code.get('tree_sha256', '?')[:12]}` on commit `{(code.get('commit') or '?')[:7]}`"
             f"{' with uncommitted changes' if code.get('dirty') else ''} |",
             f"| environment | Python {env.get('python', '?')}; " + ", ".join(f"{k} {v}" for k, v in env.get("packages", {}).items()) + " |", ""]
-    earlier = [h for h in service.get("history", []) if h["version"] != version]
+    earlier = [h for h in service.get("history", []) if h["version"] != version and h.get("output", "chart") == "chart"]
     if live and earlier:
         out += ["Charts in service before it:", "", "| version | in service from | reason |", "|---|---|---|"]
         out += [f"| `{h['version']}` | {_when(h['promoted_at'])} | {h.get('reason', '')} |" for h in earlier] + [""]
@@ -268,6 +318,7 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
         out += ["## Scores", "", "Log loss: the mean of −log P of the five that started. Five right: the most likely five is the one that started. Starters right: "
                 "starters of the most likely five who started.", "", "| openings | number | log loss | five right | starters right |", "|---|---:|---:|---:|---:|"]
         out += [f"| {k} | {v['n']:,} | {v['log_loss']:.4f} | {100 * v['five_right']:.1f}% | {v['starters_right']:.3f} |" for k, v in scores.items()] + [""]
+    out += _entry(service, artifacts, numbers) if live else []
     out += ["## Inputs read", "", "The hub's tables and files as `scripts/fit.py` read them, to fit and to score.", "", "| table or file | rows |", "|---|---:|"]
     out += [f"| `{x['name']}` | {x['rows']:,} |" if x.get("rows") is not None else f"| `{x['name']}` | |" for x in p.get("inputs", [])] + [""]
     return "\n".join(out)

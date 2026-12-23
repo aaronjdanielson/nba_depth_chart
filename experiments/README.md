@@ -6,8 +6,8 @@ none fitted the chart in service. `scripts/fit.py` did, as `docs/depth_chart.pdf
 
 Each set was written for the package as it stood when it ran. A script's first lines say what it computes and how to call it. The
 scripts read the hub read-only, through the package. Those that write (openings, fits, logs) write to the folder `DEPTH_CHART_SCRATCH`
-names; the theory's test falls back to the system's temporary folder. `score_versions.py`, `first_game_back_2025.py`, `availability.py`
-and `three_charts.py` write nothing.
+names; the theory's test falls back to the system's temporary folder. `score_versions.py`, `first_game_back_2025.py`, `availability.py`,
+`three_charts.py` and `entry_law.py` write nothing.
 
 | scripts | the result behind | package to run against |
 |---|---|---|
@@ -17,11 +17,15 @@ and `three_charts.py` write nothing.
 | `availability.py` | who could play, corrected (`docs/method.md`, "Who was available (21 December 2026)") | this repository's |
 | `three_charts.py` | the three teams' charts of `docs/depth_chart.pdf` ("Three depth charts"), by the chart of 22 December on the games before that day | this repository's |
 | `avenues/`, run in order by `avenues/rounds.sh` | the search that chose the chart in service (`docs/method.md`, "Every remaining avenue (22 December 2026)") | commit 539151c with `package_21_december.patch` |
+| `entry_law.py` | the entry law's forms on 2023-24 and the check against ESPN's charts (`docs/method.md`, "Who comes in during a game"); `scripts/fit_entry.py` confirmed and stored it | this repository's |
+| `settled_five.py`, `standing.py` | a player's standing in place of the last game (`docs/method.md`, "A player's standing, given who is available") | commit 4193759 or later |
+| `score_all_versions.py` | every stored chart on 2024-25, who could play corrected (`docs/method.md`, "How much better, 19 to 23 December 2026") | this repository's |
 
 ## With this repository's package
 
-`score_versions.py`, `first_game_back_2025.py`, `availability.py` and `three_charts.py` import the package beside them and read the stored
-charts in `artifacts/chart`, which is kept outside git. From the repository's top folder, for example:
+`score_versions.py`, `first_game_back_2025.py`, `availability.py`, `three_charts.py`, `entry_law.py`, `settled_five.py`, `standing.py` and
+`score_all_versions.py` import the package beside them and read the stored charts in `artifacts/chart`, which is kept outside git.
+`standing.py` takes about 40 minutes and 4.5 GB, `settled_five.py` about 17 minutes; the others a minute or two. From the repository's top folder, for example:
 
     .venv/bin/python experiments/score_versions.py 2026-12-19_replacement 2026-12-20_depth_edge 2026-12-20_recent_play
     .venv/bin/python experiments/availability.py select recent_play

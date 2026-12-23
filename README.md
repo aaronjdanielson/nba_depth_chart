@@ -44,6 +44,10 @@ play` 1.194: most of the fall is measurement, as the labels were wrong.
 The nightly update takes about a minute and writes `history`, `history_pairs`, `current` and `replacements` to the hub's handoff
 folder, about 73 MB a build.
 
+Who comes in when starters leave the court during a game: the entry law (`entry.py`), fitted as `2026-12-23_entry` and not in service.
+On 2024-25 its log loss is 0.945 against 1.237 for the fill rates alone (−0.292, 90% interval −0.303 to −0.280). In service, each
+build would add `entries`: for every team's next game, the chance each player comes in when each starter leaves.
+
 ## Known gaps
 
 - It cannot see why a coach changes a five while everyone is available: it is better there than before (1.83 against 1.95), but
@@ -60,10 +64,10 @@ folder, about 73 MB a build.
 ## Documents
 
 - `docs/depth_chart.pdf` (source `.tex`): the specification: the replacement graph, the law of the starting five, its likelihood and fit,
-  three teams' charts, the weights, results and limits.
+  three teams' charts, the entry law, the weights, results and limits.
 - `docs/production_model.md`: the chart in service. It gives every learned number to the last digit, the fixed numbers, how the
   chart was trained, and its scores. It is written by `scripts/describe.py`, and again by `scripts/promote.py` at each promotion.
-- `docs/method.md`: how the inputs were chosen, and what did not help.
+- `docs/method.md`: how the inputs were chosen, what did not help, and how much each chart gained.
 - `docs/theory/depth_chart_theory.pdf` (source `.tex`): the theory behind the model, what the chart uses of it and what it does not, and the
   test of the inputs it suggested, which entered the chart on 20 December 2026.
 - `experiments/`: the scripts behind the documents' results: that test, the chart of recent play, the correction of who could play and

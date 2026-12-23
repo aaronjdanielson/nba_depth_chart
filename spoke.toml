@@ -47,7 +47,7 @@ db = "nba"
 table = "standard_files"
 columns = ["dataset", "league_id", "season", "path", "built_at"]
 
-[weights]                       # fitted charts: one directory per version, never overwritten; scripts/promote.py changes what is in service
+[weights]                       # fitted charts and entry laws: one directory per version, never overwritten; scripts/promote.py changes what is in service
 root = "artifacts"
 in_service = "artifacts/IN_SERVICE.json"
 
