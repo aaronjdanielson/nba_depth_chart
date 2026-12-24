@@ -14,6 +14,8 @@ test = ".venv/bin/python -m pytest tests -q"
 update = ".venv/bin/python scripts/update.py"
 
 # Every read is in nba_depth_chart/hub.py. No other spoke's results are read: the rotation model reads this one.
+# File datasets have no [[reads]] form; standard_files stands for them: the player stints (data/standard/player_stints) and
+# the PlayByPlayV3 actions (data/nba/pbp/00, hub.actions: fouls and ejections, read by experiments only so far).
 [[reads]]
 db = "nba"
 table = "games"

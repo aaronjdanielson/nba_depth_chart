@@ -64,6 +64,17 @@ def stints_path(season: int) -> Path:
     return STANDARD / "player_stints" / "NBA" / f"{season}.parquet"
 
 
+ACTIONS = DB_DIR.parent / "data" / "nba" / "pbp" / "00"          # the hub's PlayByPlayV3 actions, one file a season (end year)
+
+
+def actions(season: int, types: tuple[str, ...] = ("Foul", "Ejection")) -> pd.DataFrame:
+    """The PlayByPlayV3 actions of one season's regular-season games in regulation, of the types named: GAME_ID, actionNumber,
+    period, clock (ISO, as ``PT10M43.00S``), teamId, personId, playerName, actionType, subType, description."""
+    d = pd.read_parquet(ACTIONS / f"{season}.parquet", columns=["GAME_ID", "actionNumber", "period", "clock", "teamId", "personId", "playerName", "actionType",
+                                                                 "subType", "description"], filters=[("actionType", "in", list(types))])
+    return d[d.GAME_ID.str.startswith("002") & (d.period <= 4)].reset_index(drop=True)
+
+
 def listings() -> tuple[pd.DataFrame, pd.DataFrame]:
     """(per season, today's directory): player_id, season, position, height as listed."""
     a = _sql("select source_player_id player_id, season, position, height from players where league_id = 'NBA' and season >= 2014 and bio_source is not null")
