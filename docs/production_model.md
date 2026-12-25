@@ -22,18 +22,26 @@ Charts in service before it:
 
 ## What it computes
 
-For a team's available players A and its opponent O, every five S ⊆ A starts with probability
+For a team's available players $A$ and its opponent $O$, every five $S \subseteq A$ starts with probability
 
-    P(S | A, O) = exp u(S) / Σ_{B ⊆ A, |B| = 5} exp u(B)
-    u(S)        = Σ_{i ∈ S} [ θ_i + v_i(A) + m_i(O) ] + Σ_{i < j in S} φ_ij + ψ(S)
+```math
+\begin{aligned}
+P(S \mid A, O) &= \frac{\exp u(S)}{\sum_{B \subseteq A,\ |B| = 5} \exp u(B)} \\
+u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in S} \phi_{ij} + \psi(S)
+\end{aligned}
+```
 
-    θ_i    = Σ_k w_priority[k] · x_ik                          28 inputs
-    v_i(A) = Σ_k w_vacancy[k] · z_ik(A)                        8 inputs
-    m_i(O) = Σ_k w_opponent[k] · b_ik · (δ_O[k] − δ̄[k])          3 inputs
-    φ_ij   = Σ_k w_pair[k] · c_ijk                             7 inputs
-    ψ(S)   = Σ_k w_five[k] · f_k(S)                            13 inputs
+```math
+\begin{aligned}
+\theta_i &= \textstyle\sum_k w^{\text{priority}}_k\, x_{ik} && \text{28 inputs} \\
+v_i(A) &= \textstyle\sum_k w^{\text{vacancy}}_k\, z_{ik}(A) && \text{8 inputs} \\
+m_i(O) &= \textstyle\sum_k w^{\text{opponent}}_k\, b_{ik}\, (\delta_{O,k} - \bar\delta_k) && \text{3 inputs} \\
+\phi_{ij} &= \textstyle\sum_k w^{\text{pair}}_k\, c_{ijk} && \text{7 inputs} \\
+\psi(S) &= \textstyle\sum_k w^{\text{five}}_k\, f_k(S) && \text{13 inputs}
+\end{aligned}
+```
 
-Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to start is the sum of the probabilities of the fives that hold them; the chances of the available players add up to five. Only differences between players count: there is no intercept. b_i is (guard, big, height) of player i and δ_O the same of the opponent's available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) m_i is left out. ψ(S) scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how often it started the season's earlier games.
+Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to start is the sum of the probabilities of the fives that hold them; the chances of the available players add up to five. Only differences between players count: there is no intercept. $b_i$ is (guard, big, height) of player $i$ and $\delta_O$ the same of the opponent's available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) $m_i$ is left out. $\psi(S)$ scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how often it started the season's earlier games.
 
 Only the weights and δ̄ are learned from data, once, and every team, player and pair shares them. The inputs are counted, not learned: each player's record and the edges of the team's replacement graph (who has come in for whom during games and who started more often when another was out, who stands behind whom, conflict and lift) are computed again before every game from the earlier games, with the fixed numbers below. No player or pair has a parameter of its own.
 
@@ -220,10 +228,14 @@ Log loss: the mean of −log P of the five that started. Five right: the most li
 | weights | `artifacts/entry/2026-12-23_entry/entry.json`, sha256 `1b3763e1c96e01ca18c31c9021f00097ab0fc1b12a642ce6a6f8952a7701b24c` |
 | fitted | 2026-12-23 15:14 UTC, code `2730ab6b4ecd` on commit `4193759` with uncommitted changes, with the walk of the chart `2026-12-22_last_game` |
 
-When the starters Out leave the five on court C for the first time in a game, as many come in from the bench B, the available players who did not start and are not on court. Every set I of |Out| players of B comes in with probability
+When the starters Out leave the five on court $C$ for the first time in a game, as many come in from the bench $B$, the available players who did not start and are not on court. Every set $I$ of $|\text{Out}|$ players of $B$ comes in with probability
 
-    P(In = I | Out, C, A) = exp Σ_{j ∈ I} s_j / Σ_{I' ⊆ B, |I'| = |Out|} exp Σ_{j ∈ I'} s_j
-    s_j = Σ_{i ∈ Out} w · leave_ij  +  Σ_{c ∈ C − Out} w · stay_jc  +  w · own_j
+```math
+\begin{aligned}
+P(\text{In} = I \mid \text{Out}, C, A) &= \frac{\exp \sum_{j \in I} s_j}{\sum_{I' \subseteq B,\ |I'| = |\text{Out}|} \exp \sum_{j \in I'} s_j} \\
+s_j &= \sum_{i \in \text{Out}} w^\top x^{\text{leave}}_{ij} + \sum_{c \in C \setminus \text{Out}} w^\top x^{\text{stay}}_{jc} + w^\top x^{\text{own}}_j
+\end{aligned}
+```
 
 Its inputs are counted before the game by the walk of the chart above, with its numbers. The 13 weights are learned once, by penalised maximum likelihood over every set that could have come in (ridge λ = 0.001), with `scipy.optimize.minimize`, L-BFGS-B, from zero with the exact gradient, from the 37,234 times a starter left the court for the first time in a regulation game of 2018-19 to 2023-24; it converged in 45 steps. Left out (counted over every season read): 11,901 a starter or an unavailable player came in; 5,071 a period begins. `scripts/fit_entry.py` fits and stores a version; the nightly tables give, for each team's next game, every input, the three parts of s_j and the chance each player comes in when a starter of the most likely five leaves (`entries`); and, for every played game, the three parts as they stood before it (`history_replacements`, `history_own`).
 
@@ -236,21 +248,40 @@ Log loss: the mean of −log P of the set that came in. The counted graph: the f
 
 ### Learned parameters (13)
 
-| | name in entry.json | input | weight | exact |
-|---:|---|---|---:|---|
-| 1 | `fill` | Σ over the starters who leave, i: log of the rate at which j has taken i's place when i went out with j on the bench | +0.644 | `+0.6444100850575516` |
-| 2 | `near` | Σ over i: closeness of their listed positions, exp(−0.2 × the steps between them) | +0.428 | `+0.42813636491044377` |
-| 3 | `apart` | Σ over i: the share of j's time spent without i, 1 − (seconds together) / (j's seconds + 150) | -0.127 | `-0.12728308001771876` |
-| 4 | `plays_less` | Σ over i: log of the rate at which i has played longer than j | +0.163 | `+0.16303820092813742` |
-| 5 | `edge` | Σ over i: the depth edge from i to j, apart × fill × plays_more | +3.576 | `+3.5760448376039395` |
-| 6 | `lift` | Σ over the players who stay on court, c: j and c on court together more than their minutes alone would give | +0.309 | `+0.3087537691625039` |
-| 7 | `conflict` | Σ over c: closeness of position × how seldom j and c are on court together | -0.660 | `-0.6601364364241467` |
-| 8 | `bigs` | 1 for a big j × the bigs who stay on court | -0.362 | `-0.36227336084753997` |
-| 9 | `guards` | 1 for a guard j × the guards who stay on court | +0.010 | `+0.009626835845645386` |
-| 10 | `minutes_long_48` | long average of minutes a game, divided by 48 (own) | +0.453 | `+0.45276923875483976` |
-| 11 | `start_long_logit` | log-odds of the long start rate (time constant 25 games), the rate kept within 0.01 and 0.99 (own) | +0.019 | `+0.019023964962159863` |
-| 12 | `played_long` | long share of available games in which the player played (own) | -0.310 | `-0.31025707696278615` |
-| 13 | `minutes_short_48` | short average of minutes a game, divided by 48 (own) | +3.732 | `+3.7322161654712755` |
+| | name in entry.json | term | input | weight | exact |
+|---:|---|---|---|---:|---|
+| 1 | `fill` | subs-in-for rate | Σ over the starters who leave, i: log of the rate at which j has taken i's place when i went out with j on the bench | +0.644 | `+0.6444100850575516` |
+| 2 | `near` | position match | Σ over i: closeness of their listed positions, exp(−0.2 × the steps between them) | +0.428 | `+0.42813636491044377` |
+| 3 | `apart` | time apart | Σ over i: the share of j's time spent without i, 1 − (seconds together) / (j's seconds + 150) | -0.127 | `-0.12728308001771876` |
+| 4 | `plays_less` | plays behind | Σ over i: log of the rate at which i has played longer than j | +0.163 | `+0.16303820092813742` |
+| 5 | `edge` | backup | Σ over i: the depth edge from i to j, apart × fill × plays_more | +3.576 | `+3.5760448376039395` |
+| 6 | `lift` | shares the floor | Σ over the players who stay on court, c: j and c on court together more than their minutes alone would give | +0.309 | `+0.3087537691625039` |
+| 7 | `conflict` | same spot | Σ over c: closeness of position × how seldom j and c are on court together | -0.660 | `-0.6601364364241467` |
+| 8 | `bigs` | two bigs | 1 for a big j × the bigs who stay on court | -0.362 | `-0.36227336084753997` |
+| 9 | `guards` | two guards | 1 for a guard j × the guards who stay on court | +0.010 | `+0.009626835845645386` |
+| 10 | `minutes_long_48` | minutes | long average of minutes a game, divided by 48 (own) | +0.453 | `+0.45276923875483976` |
+| 11 | `start_long_logit` | starter rate | log-odds of the long start rate (time constant 25 games), the rate kept within 0.01 and 0.99 (own) | +0.019 | `+0.019023964962159863` |
+| 12 | `played_long` | plays when available | long share of available games in which the player played (own) | -0.310 | `-0.31025707696278615` |
+| 13 | `minutes_short_48` | recent minutes | short average of minutes a game, divided by 48 (own) | +3.732 | `+3.7322161654712755` |
+
+## Glossary
+
+Basketball terms for the inputs, and the code names the weights are stored under. For a pair, j is the player who might come in (or start), i one who goes out (or is missing), c a teammate who stays on the floor.
+
+| term | code names | what it measures |
+|---|---|---|
+| subs-in-for rate | `fill`, `fills_missing`, `filled_by_missing` | how often j has checked in when i went to the bench with j available on it; when several change at once, each player coming in is shared among those going out by closeness of position; pulled toward the league's rate for players that many positions apart |
+| position match | `near` | how close their listed positions are on PG, SG, SF, PF, C: 1 for the same spot, $\times e^{-0.2}$ a step |
+| time apart | `apart` | the share of j's minutes played without i on the floor |
+| plays behind | `plays_less` | how often i has played more minutes than j in a game they both played |
+| backup | `edge`, `depth_edge_starters`, `depth_edge_other`, `behind_missing` | time apart × subs-in-for rate × plays behind: j seldom plays beside i, checks in for i, and plays less (the depth edge) |
+| shares the floor | `lift` | how much more j and c have been on the floor together than their minutes alone would give |
+| same spot | `conflict` | close positions, and seldom on the floor together |
+| two bigs, two guards | `bigs`, `guards`, `two_bigs`, `two_guards` | both are bigs (PF, C), or both guards (PG, SG) |
+| recent minutes | `minutes_short_48` | minutes a game, weighted to the last two games (time constant 2), / 48 |
+| minutes | `minutes_long_48` | minutes a game over a longer run (time constant 25 games), / 48 |
+| starter rate | `start_long_logit` | how often the player starts (time constant 25 games), as log-odds |
+| plays when available | `played_long` | the share of the games the player was available for in which the player played |
 
 ## Inputs read
 

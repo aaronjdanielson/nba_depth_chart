@@ -1,0 +1,237 @@
+"""Who comes in at any change: the every-change law.
+
+At every regulation change with five on court before and after and as many coming in as going out, the set Out leaves the five on
+court C and a set In of |Out| players comes in from the bench B: every available player off the court, starters who have left
+included, less those disqualified (six personal fouls, or ejected, before the change). Over every set I of |Out| players of B,
+
+    P(In = I | Out, C, B, the game so far) = exp(sum_{j in I} s_j) / sum over sets I' of |Out| players of B of exp(sum_{j in I'} s_j)
+    s_j = x_j . (w + sum_{r : the change is of regime r} w_r)
+
+x_j is player j's 24 inputs (``BASE``): the entry law's 13 counted before the game (``entry.inputs``), 8 of the game so far (``GAME``)
+and 3 of fouls (``FOUL``). w are the shared weights; each regime r of ``REGIMES`` has a copy w_r, added when the change is of it, and
+read from what is known at the change, never from who came in:
+
+    first   a starter leaves the court for the first time in the game, and it is not the start of a period
+    ps      the start of a period
+    bench   only players who did not start leave, and it is not the start of a period
+    both    starters and players who did not start leave together, and it is not the start of a period
+
+(first and both can hold together.) The game inputs of bench player j at the change at second t (seconds of regulation, 0 .. 2879,
+the change between seconds t - 1 and t):
+
+    started       1 if j started the game
+    played        1 if j has played before second t
+    log_rest      log(1 + seconds since j last left the court) / log(1 + 2880), if j has played; 0 if not
+    budget_left   (60 * j's recent minutes a game, the chart's minutes_short - seconds j has played before t) / 2880
+    swap_back     the number of leavers who came on at the second j last went off (j comes back for the player who replaced j)
+    late_starter  started * t / 2880
+    ps_started    started, at the start of a period;  ps_played: played, at the start of a period (0 at any other change)
+
+and of fouls, counting j's personal fouls at seconds before t (``fouls``):
+
+    fouls6        fouls / 6
+    foul_trouble  max(0, fouls - the period's number), the period being 1 + t // 720 (at most 4)
+    five_fouls    1 if fouls >= 5
+
+Fitted by exact penalised maximum likelihood over every set that could have come in, from zero, with a ridge of ``RIDGE[0]`` on the
+shared weights and ``RIDGE[1]`` on the copies. The bench (disqualified players counted) is at most ``entry.MAX_BENCH``; a change in
+which a disqualified player came in is left out. New inputs go at the end of ``BASE``; ``Change.load`` refuses weights whose names
+differ."""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from itertools import combinations
+from pathlib import Path
+
+import numpy as np
+
+from nba_depth_chart import entry as E
+from nba_depth_chart.games import PERIOD_S, PERIODS, T_REG
+from nba_depth_chart.history import FEATURES
+from nba_depth_chart.replacement import CONSTANTS
+
+GAME = ["started", "played", "log_rest", "budget_left", "swap_back", "late_starter", "ps_started", "ps_played"]
+FOUL = ["fouls6", "foul_trouble", "five_fouls"]
+BASE = E.NAMES + GAME + FOUL
+REGIMES = ["first", "ps", "bench", "both"]
+NAMES = BASE + [f"{r}:{n}" for r in REGIMES for n in BASE]
+RIDGE = (1e-3, 1e-5)                            # on the shared weights, on the regimes' copies
+SOLVER_OPTIONS = dict(maxiter=1000)
+DISQUALIFIED = 6                                # personal fouls
+_MS = FEATURES.index("minutes_short")
+_LOG_T = np.log1p(T_REG)
+
+# Fouls that count towards disqualification: every PlayByPlayV3 Foul action but these. A double personal gives both players a foul.
+_NON_PERSONAL = re.compile(r"Technical|Tech Foul|\bT\.Foul|Delay|Defensive 3|Excess Timeout|Hanging|Flopping", re.IGNORECASE)
+_DOUBLE = re.compile(r"Double Personal - (.+?) \(\d+ PF\)\s*,\s*(.+?) \(\d+ PF\)", re.IGNORECASE)
+_ISO = re.compile(r"PT(\d+)M([\d.]+)S")
+
+
+def second(period: int, clock: str) -> int:
+    """The regulation second (0 .. 2879) of a clock reading such as PT10M43.00S in a period: whole seconds elapsed in the game."""
+    m = _ISO.match(str(clock)); remaining = int(m.group(1)) * 60 + float(m.group(2))
+    return min((period - 1) * PERIOD_S + int((PERIOD_S - remaining) // 1), T_REG - 1)
+
+
+def _plain(name) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", str(name or "")) if not unicodedata.combining(c)).strip()
+
+
+def fouls(actions) -> tuple[dict, dict]:
+    """From PlayByPlayV3 actions (``hub.actions``): ({(game_id, team_id, player_id): sorted seconds of personal fouls},
+    {(game_id, team_id, player_id): second of ejection})."""
+    out, ejected = {}, {}
+    for gid, g in actions.groupby("GAME_ID", sort=False):
+        acts = g.to_dict(orient="records")
+        named = {(int(a["teamId"]), int(a["personId"])): _plain(a["playerName"]) for a in acts if a["personId"] and a["teamId"]}
+        for a in acts:
+            if not a["personId"] or not a["teamId"]:
+                continue
+            key = (gid, int(a["teamId"]), int(a["personId"])); t = second(int(a["period"]), a["clock"])
+            if a["actionType"] == "Ejection":
+                ejected[key] = min(t, ejected.get(key, T_REG)); continue
+            desc = a["description"] or ""
+            if _NON_PERSONAL.search(a["subType"] or "") or _NON_PERSONAL.search(desc):
+                continue
+            out.setdefault(key, []).append(t)
+            dbl = _DOUBLE.search(desc)
+            if dbl:
+                names = {_plain(x) for x in dbl.groups()}; other = [k for k, n in named.items() if n in names and k[0] != int(a["teamId"])]
+                if len(other) == 1:
+                    out.setdefault((gid, *other[0]), []).append(t)
+    return {k: np.sort(np.array(v)) for k, v in out.items()}, ejected
+
+
+@dataclass
+class Event:
+    """A change: the bench's inputs, who of the bench came in, and what is known of the change."""
+    game_id: str; team_id: int; season: int
+    t: int                                      # the second the new five is first on court
+    bench: np.ndarray                           # (n,) player ids, disqualified players left out
+    base: np.ndarray                            # (n, len(BASE)) float32
+    came_in: np.ndarray                         # (n,) bool
+    regimes: np.ndarray                         # (len(REGIMES),) bool
+    starters_left: int; starters_in: int; k: int
+
+    def x(self) -> np.ndarray:
+        """(n, len(NAMES)): the inputs, then a copy for each regime, zero where the change is not of it."""
+        return np.concatenate([self.base] + [self.base * np.float32(r) for r in self.regimes], axis=1)
+
+    @property
+    def who_left(self) -> str:
+        if self.regimes[1]:
+            return "period start"
+        return ("bench only" if self.starters_left == 0 else "both" if self.starters_left < self.k else
+                "starters, a first exit" if self.regimes[0] else "starters, later")
+
+
+def game_events(row, game, const: dict, fouls_: dict, ejected: dict, left_out: Counter | None = None) -> list[Event]:
+    """The changes of a played game: ``row`` is what was known before it (``history.Row``), ``game`` its rotation (``history.Game``),
+    ``fouls_``, ``ejected`` as ``fouls`` gives them. ``left_out``: counts the changes not made events, by reason."""
+    if not game.complete or game.packed is None or int(game.started.sum()) != 5:
+        return []
+    left_out = Counter() if left_out is None else left_out
+    X = game.matrix(); started = game.started.astype(bool); avail = game.available.astype(bool); m = len(started); ids = [int(p) for p in game.members]
+    cs = np.vstack([np.zeros((1, m), np.int64), X.cumsum(0)])                 # cs[t]: seconds played before second t
+    last_out = np.full(m, -1); last_in = np.where(X[0], 0, -1); gone = np.zeros(m, bool); budget = row.feats[:, _MS] * 60.0
+    F = [fouls_.get((row.game_id, row.team_id, p), np.zeros(0, int)) for p in ids]
+    ej = np.array([ejected.get((row.game_id, row.team_id, p), T_REG + 1) for p in ids])
+    c, out = None, []
+    for t in np.flatnonzero((X[1:] != X[:-1]).any(1)) + 1:
+        before, after = X[t - 1], X[t]; left = before & ~after; came = ~before & after; ps = t % PERIOD_S == 0
+        first = left & started & ~gone; bench = avail & ~before
+        why = ("not five on court" if before.sum() != 5 or after.sum() != 5 else
+               "an unavailable player came in" if (came & ~bench).any() else "not as many in as out" if came.sum() != left.sum() else
+               "nobody left" if not left.any() else "a bench too long" if bench.sum() > E.MAX_BENCH else None)
+        b = np.flatnonzero(bench)
+        nf = np.array([int((F[j] < t).sum()) for j in b], float); disq = (nf >= DISQUALIFIED) | (ej[b] < t)
+        if why is None and (disq & came[b]).any():
+            why = "a disqualified player came in"
+        if why:
+            left_out[why] += 1
+        else:
+            c = c or E.counted(row.feats, row.roles, row.pairs, const); o = np.flatnonzero(left)
+            played = cs[t, b] > 0; st = started[b].astype(float)
+            rest = np.where(played & (last_out[b] >= 0), np.log1p(t - np.maximum(last_out[b], 0)) / _LOG_T, 0.0)
+            swap = np.array([sum(last_out[j] >= 0 and last_out[j] == last_in[i] for i in o) for j in b], float)
+            g = np.stack([st, played.astype(float), rest, (budget[b] - cs[t, b]) / T_REG, swap, st * t / T_REG, st * ps, played * float(ps)], axis=1)
+            period = min(t // PERIOD_S, PERIODS - 1) + 1
+            f = np.stack([nf / DISQUALIFIED, np.maximum(0, nf - period), (nf >= 5).astype(float)], axis=1)
+            x = np.concatenate([E.inputs(c, o, np.flatnonzero(before & after), b), g, f], axis=1).astype(np.float32)
+            sl, k = int((left & started).sum()), int(left.sum())
+            regimes = np.array([bool(first.any()) and not ps, ps, not ps and sl == 0, not ps and 0 < sl < k])
+            keep = ~disq
+            out.append(Event(row.game_id, row.team_id, row.season, int(t), game.members[b][keep].astype(np.int64), x[keep], came[b][keep], regimes,
+                             sl, int((came & started).sum()), k))
+        last_out[left] = t; last_in[came] = t; gone |= left & started                 # the game's state after this second
+    return out
+
+
+def _groups(events: list[Event]):
+    """(every set that could have come in, inputs, the set that did, the events' places) for each bench length and number in."""
+    by: dict = {}
+    for q, e in enumerate(events):
+        by.setdefault((len(e.came_in), int(e.came_in.sum())), []).append(q)
+    out = []
+    for (n, k), qs in sorted(by.items()):
+        at = {s: i for i, s in enumerate(combinations(range(n), k))}
+        out.append((E.subsets(n, k), np.stack([events[q].x() for q in qs]), np.array([at[tuple(np.flatnonzero(events[q].came_in).tolist())] for q in qs]), np.array(qs)))
+    return out
+
+
+def ridge_vector(ridge=RIDGE) -> np.ndarray:
+    return np.where([":" in n for n in NAMES], ridge[1], ridge[0])
+
+
+@dataclass
+class Change:
+    weights: np.ndarray                         # (len(NAMES),): the shared weights, then each regime's copy
+    constants: dict = field(default_factory=lambda: dict(CONSTANTS))     # the numbers of the walk the inputs were counted with (the chart's)
+    dnp_reason_out: bool = True                 # who was available, as the chart's walk had it (``Chart.dnp_reason_out``)
+    report: dict = field(default_factory=dict)
+
+    def effective(self, regimes) -> np.ndarray:
+        """(len(BASE),) the weights at a change of these regimes: the shared weights plus each copy that applies."""
+        W = self.weights.reshape(1 + len(REGIMES), len(BASE))
+        return W[0] + np.asarray(regimes, dtype=float) @ W[1:]
+
+    def chances(self, base: np.ndarray, regimes, k: int) -> np.ndarray:
+        """(n,) the chance each of a bench of n players with inputs ``base`` (n, len(BASE)) is among the k who come in."""
+        Z = E.subsets(len(base), k); u = Z @ (np.asarray(base, dtype=np.float64) @ self.effective(regimes))
+        return np.exp(u - np.logaddexp.reduce(u)) @ Z
+
+    def save(self, path: Path) -> None:
+        d = dict(weights=dict(zip(NAMES, self.weights.tolist())), constants={**self.constants, "dnp_reason_out": bool(self.dnp_reason_out)}, report=self.report)
+        Path(path).write_text(json.dumps(d, indent=1))
+
+    @staticmethod
+    def load(path: Path) -> "Change":
+        """Refuses weights whose names are not this code's, and numbers this code cannot walk with (``chart.own_constants``)."""
+        from nba_depth_chart.chart import own_constants
+        d = json.loads(Path(path).read_text())
+        if list(d["weights"]) != NAMES:
+            raise ValueError(f"{path}: inputs {list(d['weights'])} are not this code's {NAMES}")
+        constants, rule = own_constants(path, d.get("constants", {}))
+        return Change(np.array(list(d["weights"].values()), dtype=np.float64), constants, rule, d.get("report", {}))
+
+
+def fit(events: list[Event], ridge=RIDGE, constants: dict | None = None, dnp_reason_out: bool = True) -> Change:
+    """Exact penalised maximum likelihood from zero. ``constants``, ``dnp_reason_out``: those of the walk the events come from."""
+    from scipy.optimize import minimize
+    gs = [(Z, X, y) for Z, X, y, _ in _groups(events)]
+    res = minimize(E._objective, np.zeros(len(NAMES)), args=(gs, len(events), ridge_vector(ridge)), jac=True, method=E.SOLVER, options=SOLVER_OPTIONS)
+    report = dict(n_events=len(events), mean_loss=float(res.fun), converged=bool(res.success), steps=int(res.nit), ridge=list(ridge))
+    return Change(res.x, dict(CONSTANTS if constants is None else constants), dnp_reason_out, report)
+
+
+def score(law: Change, events: list[Event]) -> dict[str, np.ndarray]:
+    """Per event: the log loss of the set that came in, and whether it was the most likely set."""
+    loss, right = np.zeros(len(events)), np.zeros(len(events), bool)
+    for Z, X, y, qs in _groups(events):
+        u = (X @ law.weights) @ Z.T; lz = np.logaddexp.reduce(u, axis=1); i = np.arange(len(y))
+        loss[qs] = lz - u[i, y]; right[qs] = u.argmax(1) == y
+    return dict(loss=loss, right=right)

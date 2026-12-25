@@ -48,6 +48,20 @@ class Inputs:
         return [e for r, g in walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h, with_games=True)
                 for e in game_events(r, g, constants, left_out)]
 
+    def changes(self, dnp_reason_out: bool, constants: dict, left_out: Counter | None = None) -> list:
+        """The every-change law's events of every played game (``change.game_events``), with the fouls of ``hub.actions``."""
+        from nba_depth_chart import change
+        seasons = sorted(self.games.season.unique().tolist()); fouls, ejected = {}, {}
+        for s in seasons:
+            f, e = change.fouls(hub.actions(int(s))); fouls.update(f); ejected.update(e)
+        h = History(Listings(self.seasons, self.directory), constants)
+        return [e for r, g in walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h, with_games=True)
+                for e in change.game_events(r, g, constants, fouls, ejected, left_out)]
+
+    def described_actions(self) -> list[dict]:
+        """The play-by-play files ``changes`` reads, for provenance."""
+        return [dict(name=f"nba/pbp/00/{s}.parquet", sha256=file_sha256(hub.ACTIONS / f"{s}.parquet")) for s in sorted(self.games.season.unique().tolist())]
+
 
 def version_dir(version: str, output: str = "chart") -> Path:
     return ARTIFACTS / output / version

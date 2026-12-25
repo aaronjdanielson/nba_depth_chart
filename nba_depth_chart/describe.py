@@ -116,6 +116,36 @@ ENTRY_INPUTS = {
     "guards": "1 for a guard j × the guards who stay on court",
 }
 
+# The basketball term for each input a reader meets under a code name, and what it measures. The code names stay: stored versions and
+# the rotation model read the weights by them. For a pair, j is the player who might come in (or start), i one who goes out (or is
+# missing), c a teammate who stays on the floor.
+GLOSSARY = [
+    ("subs-in-for rate", ["fill", "fills_missing", "filled_by_missing"],
+     "how often j has checked in when i went to the bench with j available on it; when several change at once, each player coming in is shared "
+     "among those going out by closeness of position; pulled toward the league's rate for players that many positions apart"),
+    ("position match", ["near"], r"how close their listed positions are on PG, SG, SF, PF, C: 1 for the same spot, $\times e^{-0.2}$ a step"),
+    ("time apart", ["apart"], "the share of j's minutes played without i on the floor"),
+    ("plays behind", ["plays_less"], "how often i has played more minutes than j in a game they both played"),
+    ("backup", ["edge", "depth_edge_starters", "depth_edge_other", "behind_missing"],
+     "time apart × subs-in-for rate × plays behind: j seldom plays beside i, checks in for i, and plays less (the depth edge)"),
+    ("shares the floor", ["lift"], "how much more j and c have been on the floor together than their minutes alone would give"),
+    ("same spot", ["conflict"], "close positions, and seldom on the floor together"),
+    ("two bigs, two guards", ["bigs", "guards", "two_bigs", "two_guards"], "both are bigs (PF, C), or both guards (PG, SG)"),
+    ("recent minutes", ["minutes_short_48"], "minutes a game, weighted to the last two games (time constant 2), / 48"),
+    ("minutes", ["minutes_long_48"], "minutes a game over a longer run (time constant 25 games), / 48"),
+    ("starter rate", ["start_long_logit"], "how often the player starts (time constant 25 games), as log-odds"),
+    ("plays when available", ["played_long"], "the share of the games the player was available for in which the player played"),
+]
+TERM = {n: term for term, names, _ in GLOSSARY for n in names} | dict(bigs="two bigs", two_bigs="two bigs", guards="two guards", two_guards="two guards")
+
+
+def glossary() -> list[str]:
+    """The glossary as a Markdown section."""
+    out = ["## Glossary", "", "Basketball terms for the inputs, and the code names the weights are stored under. For a pair, j is the player who might "
+           "come in (or start), i one who goes out (or is missing), c a teammate who stays on the floor.", "",
+           "| term | code names | what it measures |", "|---|---|---|"]
+    return out + [f"| {t} | {', '.join(f'`{n}`' for n in ns)} | {m} |" for t, ns, m in GLOSSARY] + [""]
+
 
 def _entry(service: dict, artifacts: Path, numbers: dict) -> list[str]:
     """The section on the entry law in service; none before one is promoted."""
@@ -128,10 +158,12 @@ def _entry(service: dict, artifacts: Path, numbers: dict) -> list[str]:
            f"| decided | {law.get('reason', '')} |", f"| weights | `artifacts/entry/{law['version']}/entry.json`, sha256 `{p.get('outputs', {}).get('entry.json', '?')}` |",
            f"| fitted | {_when(p['created_at'])}, code `{code.get('tree_sha256', '?')[:12]}` on commit `{(code.get('commit') or '?')[:7]}`"
            f"{' with uncommitted changes' if code.get('dirty') else ''}, with the walk of the chart `{s.get('chart', '?')}` |", "",
-           "When the starters Out leave the five on court C for the first time in a game, as many come in from the bench B, the available players who did "
-           "not start and are not on court. Every set I of |Out| players of B comes in with probability", "",
-           "    P(In = I | Out, C, A) = exp Σ_{j ∈ I} s_j / Σ_{I' ⊆ B, |I'| = |Out|} exp Σ_{j ∈ I'} s_j",
-           "    s_j = Σ_{i ∈ Out} w · leave_ij  +  Σ_{c ∈ C − Out} w · stay_jc  +  w · own_j", "",
+           "When the starters Out leave the five on court $C$ for the first time in a game, as many come in from the bench $B$, the available players who did "
+           "not start and are not on court. Every set $I$ of $|\\text{Out}|$ players of $B$ comes in with probability", "",
+           "```math", r"\begin{aligned}",
+           r"P(\text{In} = I \mid \text{Out}, C, A) &= \frac{\exp \sum_{j \in I} s_j}{\sum_{I' \subseteq B,\ |I'| = |\text{Out}|} \exp \sum_{j \in I'} s_j} \\",
+           r"s_j &= \sum_{i \in \text{Out}} w^\top x^{\text{leave}}_{ij} + \sum_{c \in C \setminus \text{Out}} w^\top x^{\text{stay}}_{jc} + w^\top x^{\text{own}}_j",
+           r"\end{aligned}", "```", "",
            f"Its inputs are counted before the game by the walk of the chart above, with its numbers. The {len(E.NAMES)} weights are learned once, by "
            f"penalised maximum likelihood over every set that could have come in (ridge λ = {s.get('ridge', E.RIDGE)}), with `scipy.optimize.minimize`, {E.SOLVER}, "
            f"from zero with the exact gradient, from the {s.get('n_events', 0):,} times a starter left the court for the first time in a regulation "
@@ -147,8 +179,8 @@ def _entry(service: dict, artifacts: Path, numbers: dict) -> list[str]:
                 "| scored on | events | log loss | set right | counted graph | its set right | difference | 90% interval |", "|---|---:|---:|---:|---:|---:|---:|---|"]
         out += [f"| {k} | {v['n_events']:,} | {v['log_loss']:.4f} | {100 * v['set_right']:.1f}% | {v['counted_log_loss']:.4f} | {100 * v['counted_set_right']:.1f}% | "
                 f"{v['difference']:+.4f} | {v['interval_90'][0]:+.4f} to {v['interval_90'][1]:+.4f} |" for k, v in sc.items()] + [""]
-    out += [f"### Learned parameters ({len(d['weights'])})", "", "| | name in entry.json | input | weight | exact |", "|---:|---|---|---:|---|"]
-    out += [f"| {k + 1} | `{n}` | {ENTRY_INPUTS.get(n, INPUTS.get(n, '')).format(**numbers)}{' (own)' if n in E.OWN else ''} | {v:+.3f} | `{exact(v)}` |"
+    out += [f"### Learned parameters ({len(d['weights'])})", "", "| | name in entry.json | term | input | weight | exact |", "|---:|---|---|---|---:|---|"]
+    out += [f"| {k + 1} | `{n}` | {TERM.get(n, '')} | {ENTRY_INPUTS.get(n, INPUTS.get(n, '')).format(**numbers)}{' (own)' if n in E.OWN else ''} | {v:+.3f} | `{exact(v)}` |"
             for k, (n, v) in enumerate(d["weights"].items())] + [""]
     return out
 
@@ -233,19 +265,21 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
         out += [f"| `{h['version']}` | {_when(h['promoted_at'])} | {h.get('reason', '')} |" for h in earlier] + [""]
     sizes = {b: len(d.get(b, {})) for b, _, _ in BLOCKS}
     out += ["## What it computes", "",
-            "For a team's available players A and its opponent O, every five S ⊆ A starts with probability", "",
-            "    P(S | A, O) = exp u(S) / Σ_{B ⊆ A, |B| = 5} exp u(B)",
-            "    u(S)        = Σ_{i ∈ S} [ θ_i + v_i(A) + m_i(O) ] + Σ_{i < j in S} φ_ij" + (" + ψ(S)" if sizes["five"] else ""), "",
-            f"    θ_i    = Σ_k w_priority[k] · x_ik                          {sizes['priority']} inputs",
-            f"    v_i(A) = Σ_k w_vacancy[k] · z_ik(A)                        {sizes['vacancy']} inputs",
-            f"    m_i(O) = Σ_k w_opponent[k] · b_ik · (δ_O[k] − δ̄[k])          {sizes['opponent']} inputs",
-            f"    φ_ij   = Σ_k w_pair[k] · c_ijk                             {sizes['pair']} inputs"]
-    out += [f"    ψ(S)   = Σ_k w_five[k] · f_k(S)                            {sizes['five']} inputs"] if sizes["five"] else []
+            "For a team's available players $A$ and its opponent $O$, every five $S \\subseteq A$ starts with probability", "",
+            "```math", r"\begin{aligned}", r"P(S \mid A, O) &= \frac{\exp u(S)}{\sum_{B \subseteq A,\ |B| = 5} \exp u(B)} \\",
+            r"u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in S} \phi_{ij}" + (r" + \psi(S)" if sizes["five"] else ""),
+            r"\end{aligned}", "```", "", "```math", r"\begin{aligned}",
+            r"\theta_i &= \textstyle\sum_k w^{\text{priority}}_k\, x_{ik} && \text{" + f"{sizes['priority']}" + r" inputs} \\",
+            r"v_i(A) &= \textstyle\sum_k w^{\text{vacancy}}_k\, z_{ik}(A) && \text{" + f"{sizes['vacancy']}" + r" inputs} \\",
+            r"m_i(O) &= \textstyle\sum_k w^{\text{opponent}}_k\, b_{ik}\, (\delta_{O,k} - \bar\delta_k) && \text{" + f"{sizes['opponent']}" + r" inputs} \\",
+            r"\phi_{ij} &= \textstyle\sum_k w^{\text{pair}}_k\, c_{ijk} && \text{" + f"{sizes['pair']}" + r" inputs}" + (r" \\" if sizes["five"] else "")]
+    out += [r"\psi(S) &= \textstyle\sum_k w^{\text{five}}_k\, f_k(S) && \text{" + f"{sizes['five']}" + r" inputs}"] if sizes["five"] else []
+    out += [r"\end{aligned}", "```"]
     out += ["", "Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to "
             "start is the sum of the probabilities of the fives that hold them; the chances of the available players add up to five. Only "
-            "differences between players count: there is no intercept. b_i is (guard, big, height) of player i and δ_O the same of the opponent's "
-            "available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) m_i is left out."
-            + (" ψ(S) scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how "
+            "differences between players count: there is no intercept. $b_i$ is (guard, big, height) of player $i$ and $\\delta_O$ the same of the opponent's "
+            "available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) $m_i$ is left out."
+            + (" $\\psi(S)$ scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how "
                "often it started the season's earlier games." if sizes["five"] else ""), ""]
     graph = ("who has come in for whom during games and who started more often when another was out"
              + (", who stands behind whom, conflict and lift" if sizes["pair"] > 3 else ""))
@@ -319,6 +353,7 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
                 "starters of the most likely five who started.", "", "| openings | number | log loss | five right | starters right |", "|---|---:|---:|---:|---:|"]
         out += [f"| {k} | {v['n']:,} | {v['log_loss']:.4f} | {100 * v['five_right']:.1f}% | {v['starters_right']:.3f} |" for k, v in scores.items()] + [""]
     out += _entry(service, artifacts, numbers) if live else []
+    out += glossary()
     out += ["## Inputs read", "", "The hub's tables and files as `scripts/fit.py` read them, to fit and to score.", "", "| table or file | rows |", "|---|---:|"]
     out += [f"| `{x['name']}` | {x['rows']:,} |" if x.get("rows") is not None else f"| `{x['name']}` | |" for x in p.get("inputs", [])] + [""]
     return "\n".join(out)

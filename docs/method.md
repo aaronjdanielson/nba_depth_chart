@@ -13,12 +13,38 @@ beside them: `2026-12-20_recent_play`, `2026-12-21_depth_edge_availability` and 
 Code: `history.py` (what is known before a game, recent play included), `replacement.py` (who replaces whom, and who stands behind
 whom), `chart.py` (the law and its fit), `tables.py` (the outputs), `describe.py` (the document of the chart in service).
 
+## Terms
+
+The inputs have basketball terms, used from 24 December 2026 on; the sections below were written earlier and use the code
+names, which the weights are still stored under (stored versions and the rotation model read them by name). For a pair, j is the
+player who might come in (or start), i one who goes out (or is missing), c a teammate who stays on the floor. The same table is in
+the specification (appendix C) and in `docs/production_model.md`.
+
+| term | code names | what it measures |
+|---|---|---|
+| subs-in-for rate | `fill`, `fills_missing`, `filled_by_missing` | how often j has checked in when i went to the bench with j available on it; when several change at once, each player coming in is shared among those going out by closeness of position; pulled toward the league's rate for players that many positions apart |
+| position match | `near` | how close their listed positions are on PG, SG, SF, PF, C: 1 for the same spot, $\times e^{-0.2}$ a step |
+| time apart | `apart` | the share of j's minutes played without i on the floor |
+| plays behind | `plays_less` | how often i has played more minutes than j in a game they both played |
+| backup | `edge`, `depth_edge_starters`, `depth_edge_other`, `behind_missing` | time apart × subs-in-for rate × plays behind: j seldom plays beside i, checks in for i, and plays less (the depth edge) |
+| shares the floor | `lift` | how much more j and c have been on the floor together than their minutes alone would give |
+| same spot | `conflict` | close positions, and seldom on the floor together |
+| two bigs, two guards | `bigs`, `guards`, `two_bigs`, `two_guards` | both are bigs (PF, C), or both guards (PG, SG) |
+| recent minutes | `minutes_short_48` | minutes a game, weighted to the last two games (time constant 2), / 48 |
+| minutes | `minutes_long_48` | minutes a game over a longer run (time constant 25 games), / 48 |
+| starter rate | `start_long_logit` | how often the player starts (time constant 25 games), as log-odds |
+| plays when available | `played_long` | the share of the games the player was available for in which the player played |
+
 ## The law
 
 For the set A of available players, every five S ⊂ A starts with probability
 
-    P(S | A) = exp u(S) / Σ_{B ⊂ A, |B| = 5} exp u(B)
-    u(S)     = Σ_{i ∈ S} [ priority_i + vacancy_i(A) + opponent_i ] + Σ_{pairs in S} competition_ij
+```math
+\begin{aligned}
+P(S \mid A) &= \frac{\exp u(S)}{\sum_{B \subset A,\ |B| = 5} \exp u(B)} \\
+u(S) &= \sum_{i \in S} \bigl[\text{priority}_i + \text{vacancy}_i(A) + \text{opponent}_i\bigr] + \sum_{\text{pairs in } S} \text{competition}_{ij}
+\end{aligned}
+```
 
 - **priority**: the player's own record. Decayed start rates and minutes (time constants of 25 and 5 games), share of games
   played, starts this season, whether they started the last game or the last two, whether they return from an absence or come
@@ -36,7 +62,9 @@ The fit is exact penalised maximum likelihood over all fives (ridge 0.01).
 
 The idea comes from lineup_inference (`nba_substitutions`). For an ordered pair (i goes out, j comes in), before each game:
 
-    fill_ij = ( Σ_g w_g · places of i that j took + 3 r_d ) / ( Σ_g w_g · times i went out with j on the bench + 3 )
+```math
+\mathrm{fill}_{ij} = \frac{\sum_g w_g \cdot (\text{places of } i \text{ that } j \text{ took}) + 3\, r_d}{\sum_g w_g \cdot (\text{times } i \text{ went out with } j \text{ on the bench}) + 3}
+```
 
 - `w_g` = 0.90 per team game, halved at a new season.
 - When several players change at once, each entrant counts once, shared among the leavers by closeness of position:
@@ -64,10 +92,14 @@ court together, j takes i's place when i goes out, and j plays less than i. For 
 (0.97 per team game, halved at a new season), with T the seconds together, s_ij the seconds of j, and G the games in which either
 played:
 
-    apart_ij   = 1 − T / (s_ij + 600)
-    depth edge = apart_ij · fill_ij · plays_more_ij  +  the same with i and j exchanged
-    conflict   = exp(−0.7 × steps apart) · (apart_ij + apart_ji)
-    lift       = log( (T + 600) / (s_ij · s_ji / (2880 · G) + 600) )
+```math
+\begin{aligned}
+\mathrm{apart}_{ij} &= 1 - \frac{T}{s_{ij} + 600} \\
+\text{depth edge} &= \mathrm{apart}_{ij}\, \mathrm{fill}_{ij}\, \mathrm{plays\ more}_{ij} + (\text{the same with } i \text{ and } j \text{ exchanged}) \\
+\text{conflict} &= e^{-0.7 \times \text{steps apart}}\, (\mathrm{apart}_{ij} + \mathrm{apart}_{ji}) \\
+\text{lift} &= \log \frac{T + 600}{s_{ij}\, s_{ji} / (2880\, G) + 600}
+\end{aligned}
+```
 
 `plays_more_ij` = (games i played longer + 1) / (G + 2). The 600 seconds are ten minutes of play; 2880 is a game. A pair with no
 history has a depth edge equal to the league's fill rate for its positions, conflict twice the closeness, and lift zero.
@@ -98,9 +130,13 @@ whether or not the rotation is known. For the k-th of K such games let m be minu
 PTS + 0.4 FGM − 0.7 FGA − 0.4 (FTA − FTM) + 0.7 OREB + 0.3 DREB + STL + 0.7 AST + 0.7 BLK − 0.4 PF − TOV, and let the weight be
 w = exp(−(K − k) / τ):
 
-    game_score_short = 36 · ( Σ w s + 60 × 0.3708 ) / ( Σ w m + 60 )      τ = 5
-    plus_minus_long  = 48 · Σ w q / ( Σ w m + 300 )                        τ = 25
-    plus_minus_short = 48 · Σ w q / ( Σ w m + 300 )                        τ = 5
+```math
+\begin{aligned}
+\text{game score, short} &= 36 \cdot \frac{\sum w\, s + 60 \times 0.3708}{\sum w\, m + 60} && \tau = 5 \\
+\text{plus-minus, long} &= 48 \cdot \frac{\sum w\, q}{\sum w\, m + 300} && \tau = 25 \\
+\text{plus-minus, short} &= 48 \cdot \frac{\sum w\, q}{\sum w\, m + 300} && \tau = 5
+\end{aligned}
+```
 
 The first is game score per 36 minutes, pulled toward the league's rate (0.3708 a minute in 2018-19 to 2023-24) by 60 minutes of
 play. The others are plus-minus per 48 minutes, pulled toward zero by 300 minutes. A player with no history has 13.3 and 0. The
@@ -112,7 +148,9 @@ with a complete rotation, and was available for an earlier one this season. Then
 
 **Behind the missing** (`replacement.edges`). With D the starters of the last game who are missing,
 
-    behind_missing_j = Σ_{i ∈ D} apart_ij · fill_ij · plays_more_ij
+```math
+\text{behind missing}_j = \sum_{i \in D} \mathrm{apart}_{ij}\, \mathrm{fill}_{ij}\, \mathrm{plays\ more}_{ij}
+```
 
 This is the depth edge in one direction, j behind i. It is not limited to players who did not start the last game: a starter can stand
 behind another and move up.

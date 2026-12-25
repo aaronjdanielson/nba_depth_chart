@@ -36,10 +36,14 @@ score 2025-26.
 **On first exits.** The single law is no worse than the law in service: the paired difference over team-games
 has a 90% upper bound of +0.002 or less.
 
-**Everywhere else.** It beats the every-change law that is kept today: the interval lies below 0, and no kind
-of change gets worse by more than 0.005.
+**Everywhere else.** It beats the every-change law that is kept today: the interval lies below 0, and no group of
+changes by who left (starters with a first exit, starters later, bench only, both, period start) gets worse by more
+than 0.005. *Restated by the user on 24 December.* It first read "no kind of change", with kinds that depend on who
+came in. A sharper forecast of whether a starter comes back moves loss between such kinds, so a better law could
+fail it. Who left is known at the change.
 
-**Its weights.** Signs match the force they carry, and no weight flips between the two training windows.
+**Its weights.** Signs match the force they carry, and no weight flips between the two training windows
+(2018-19 .. 2022-23, where the form is chosen, and 2018-19 .. 2023-24, the fit that is stored).
 
 ## Steps
 
@@ -54,6 +58,106 @@ of change gets worse by more than 0.005.
      starter comes back. Give those their own indicator, so the first-exit weights see only what the law in
      service sees.
    - Refit `league_fill` on the training seasons only. Today's value includes 2023-24.
+
+   **Steps 1-2, done 24 December.** One walk, `league_fill` from 2018-19 .. 2022-23, fouls in. Every one of the
+   law in service's 37,234 first exits is matched to a change of the every-change law, same bench. On its 6,062 of
+   2023-24, against the law in service (0.906):
+   - The gap is real: +0.010 [+0.008, +0.013], almost all on one-out changes (+0.014).
+   - Not the bench: the comparison already offers only the law in service's bench. On the full bench, starters who
+     have left get 11% of the chance, but that is a different question.
+   - Not the events: taking period starts out of the first-exit copy changes first exits by 0.000. It costs period
+     starts +0.035, and a copy of their own gives them −0.025 instead.
+   - Not `league_fill`: training seasons only moves the law in service 0.9066 → 0.906 and the every-change law
+     by as little.
+   - **The ridge.** The first-exit weights are a copy, and the ridge pulls each copy towards the shared weight. The
+     law in service needs large weights (backup, `edge`, 3.3; recent minutes, `minutes_short_48`, 3.7). With a tenth of the ridge the
+     every-change law beats it: −0.003 [−0.006, −0.001], and −0.005 on every change. That passes the first-exit
+     gate, but period starts get worse (+0.060) and so does bench for bench (+0.013).
+   - Even a law fitted on the law in service's own events only gains 0.002 from game state (`M4_g`), and nothing
+     from fouls. So one law can match the law in service on first exits and gain a little, but not much more.
+
+   Scratch: `entry_all/entry_diag.py`, `entry_diag.json`. Next: the period-start copy with a smaller ridge, the
+   ridge on the copies only, and a small grid, judged by the gates.
+
+   **The ridge and a period-start copy, done 24 December** (`entry_ridge.py`). These forms have the first-exit copy
+   (not at period starts) and a period-start copy, with ridges on the shared weights and on the copies. Every one
+   passes the first-exit gate and the every-change gate. Every one fails "no kind worse by more than 0.005"
+   because bench for bench gets worse by 0.015 to 0.029. The best compromise is 1e-3 shared and 1e-5 copies:
+   - first exits 0.900, −0.006 [−0.009, −0.002] against the law in service;
+   - every change 1.409, −0.022 [−0.024, −0.020] against today's every-change law;
+   - period starts −0.059, starters' first exits −0.046, a starter comes back −0.018, bench for bench +0.016.
+
+   **Strength by kind (`entry_kinds.py`, 2023-24, that form).** Each change's loss splits exactly into "a starter
+   or a bench player?" and "which one, given that?". The minutes rule takes the bench players with the most usual
+   minutes of the right kind.
+
+   | change | n | set right | entrant first / in top 3 (one for one) | which one: law vs minutes rule | starter-or-bench loss |
+   |---|---:|---:|---:|---:|---:|
+   | bench in for starter, first exit | 6,039 | 66% | 71% / 94% | 70% vs 52% | 0.13 |
+   | bench in for starter, later exit | 10,514 | 53% | 56% / 88% | 62% vs 45% | 0.27 |
+   | starter in for bench | 10,371 | 69% | 70% / 96% | 73% vs 56% | 0.27 |
+   | bench for bench | 2,718 | 12% | 12% / 58% | 55% vs 46% | **1.48** |
+
+   Bench for bench is weak because the law expects a starter to come back, not because it picks the wrong
+   reserve. Next: a copy of the weights for changes where only bench players leave, which is known at the change.
+
+   **Bench-left and both-left copies, done 24 December** (`entry_ridge.py`, `entry_left_kinds.json`). Against
+   today's every-change law (M0), every change:
+   - bench-left copy: −0.030 [−0.032, −0.028];
+   - bench-left and both-left copies (`BB_1e-3_1e-5`): **−0.042 [−0.045, −0.039]**, 1.431 → 1.389.
+
+   On first exits, BB is −0.005 [−0.009, −0.002] against the law in service. Bench for bench gets worse by 0.056,
+   so the kind gate fails harder. But that gate's kinds are chosen by who came in: a sharper forecast of whether a
+   starter comes back moves loss from "a starter comes back" to "bench for bench". Judged by who left, which is
+   known at the change, BB is better in every group:
+
+   | who left | n | minus M0 (90%) |
+   |---|---:|---|
+   | starters, one's first exit | 7,789 | −0.068 [−0.074, −0.062] |
+   | starters, later | 14,944 | −0.006 [−0.009, −0.003] |
+   | bench only | 13,478 | −0.017 [−0.021, −0.014] |
+   | both | 4,108 | −0.180 [−0.203, −0.158] |
+   | period start | 5,733 | −0.059 [−0.070, −0.048] |
+
+   Whether to restate the kind gate by who left is the user's decision: the gate was fixed before scoring.
+   Still to check: weight signs across two training windows, then confirm once on 2024-25.
+
+   **Gate restated by who left (the user, 24 December): BB passes it.** **Weight signs, done 24 December**
+   (`entry_signs.py`, `entry_signs.json`). BB was fitted again to 2018-19 .. 2023-24, with nothing scored. In each
+   of the five regimes, the effective weight is the shared weight plus that regime's copy.
+   - 6 of 120 effective weights change sign, all smaller than 0.1. Five of them are the period-start indicator
+     outside period starts, where it is always zero. The largest change of any weight is 0.47, on a weight of 2.4
+     (starter, late in the game, at first exits).
+   - The clear forces point the right way in every regime and both windows: subs-in-for rate, position match,
+     backup, shares the floor and swap back are positive; same spot and foul trouble are negative.
+   - Some inputs move together, so they are read as combinations. Recent minutes plus minutes still owed (the
+     player's usual minutes) is positive in four regimes, from +0.4 to +5.6. When only bench players leave, it is
+     about zero (+0.07, then −0.03). There, what counts is minutes already played (+3.5 per 48): the starters come
+     back.
+
+   BB passes every gate on 2023-24.
+
+   **Confirmed on 2024-25 (the user's go-ahead, 24 December): BB passes every gate** (`entry_confirm.py`,
+   `entry_confirm.json`). All three forms were fitted to 2018-19 .. 2023-24 with the constants in service, and
+   2024-25 was scored once. The law in service's form, refitted, scores 0.9452, exactly the stored law's.
+
+   | gate | 2024-25 | 90% interval | passes |
+   |---|---:|---|---|
+   | first exits (6,032): BB − law in service, upper bound ≤ +0.002 | −0.003 (0.9422 against 0.9452) | [−0.0073, +0.0013] | yes |
+   | every change (47,444): BB − every-change law | −0.039 (1.4119 against 1.451) | [−0.042, −0.036] | yes |
+   | no group by who left worse by more than 0.005 | worst −0.004 | see below | yes |
+
+   | who left | changes | BB − every-change law (90%) | set right |
+   |---|---:|---|---:|
+   | starters, a first exit | 7,663 | −0.066 [−0.072, −0.060] | 62% |
+   | starters, later | 15,714 | −0.004 [−0.007, −0.001] | 52% |
+   | bench only | 13,423 | −0.019 [−0.022, −0.015] | 55% |
+   | both | 4,628 | −0.135 [−0.155, −0.115] | 43% |
+   | period start | 6,016 | −0.068 [−0.079, −0.057] | 53% |
+
+   By who came in (not a gate), BB is worse in two kinds: bench for bench, +0.027 [+0.015, +0.039] (2,946
+   changes, 15% of sets right), and starter for starter, +0.020 [+0.013, +0.027]. Both are re-entries late in a
+   game, where the score margin, not yet an input, is the likeliest missing force (step 6).
 3. **Regimes from what is known at the change, never from who came in.**
    - The first-exit indicator.
    - The period, and seconds into it.
@@ -61,9 +165,9 @@ of change gets worse by more than 0.005.
    - A period start.
    - Weights vary by regime as a few interactions or a smooth function of time, not a full copy of every weight.
 4. **Rest and rotation habits, player by player.** From each player's history:
-   - his usual stint and usual rest;
-   - how far he is past his usual rest ("due back");
-   - his usual minutes by this point of the game, against the minutes he has played.
+   - the player's usual stint and usual rest;
+   - how far the player is past that usual rest ("due back");
+   - the player's usual minutes by this point of the game, against the minutes already played.
 
    Coaches bring players back on a clock of their own, not the league's.
 5. **Bench for bench.**
@@ -96,9 +200,45 @@ of change gets worse by more than 0.005.
    - Every change, 1.452 → 1.431: −0.021 [−0.023, −0.019].
    - First exits: unchanged. The 0.011 gap is still open, so steps 1–2 come next.
 8. **Confirm and build.**
-   - Confirm on 2024-25.
+   - Confirm on 2024-25. Done: BB passes (step 2).
    - Fit as a new version (never overwriting one), with new names at the end of the law's lists.
    - Promote only when the user decides.
+
+## Terms
+
+Basketball terms, with the code names the experiments use. For a pair, j is the player who might come in, i one who goes
+out, c a teammate who stays on the floor. Counted before the game (as in the specification, appendix C):
+
+| term | code names | what it measures |
+|---|---|---|
+| subs-in-for rate | `fill`, `fills_missing`, `filled_by_missing` | how often j has checked in when i went to the bench with j available on it; when several change at once, each player coming in is shared among those going out by closeness of position; pulled toward the league's rate for players that many positions apart |
+| position match | `near` | how close their listed positions are on PG, SG, SF, PF, C: 1 for the same spot, $\times e^{-0.2}$ a step |
+| time apart | `apart` | the share of j's minutes played without i on the floor |
+| plays behind | `plays_less` | how often i has played more minutes than j in a game they both played |
+| backup | `edge`, `depth_edge_starters`, `depth_edge_other`, `behind_missing` | time apart × subs-in-for rate × plays behind: j seldom plays beside i, checks in for i, and plays less (the depth edge) |
+| shares the floor | `lift` | how much more j and c have been on the floor together than their minutes alone would give |
+| same spot | `conflict` | close positions, and seldom on the floor together |
+| two bigs, two guards | `bigs`, `guards`, `two_bigs`, `two_guards` | both are bigs (PF, C), or both guards (PG, SG) |
+| recent minutes | `minutes_short_48` | minutes a game, weighted to the last two games (time constant 2), / 48 |
+| minutes | `minutes_long_48` | minutes a game over a longer run (time constant 25 games), / 48 |
+| starter rate | `start_long_logit` | how often the player starts (time constant 25 games), as log-odds |
+| plays when available | `played_long` | the share of the games the player was available for in which the player played |
+
+The game's state at the change (the every-change law only, not in service):
+
+| term | code names | what it measures |
+|---|---|---|
+| started | `started` | the player started the game |
+| has played | `played` | the player has been on the floor in this game |
+| rest | `log_rest` | time on the bench since the end of the player's last stint, $\log(1 + t) / \log 2881$ for $t$ seconds; zero if the player has not played |
+| minutes still owed | `budget_left` | the player's recent minutes less what the player has played so far, $/\,48$ |
+| swap back | `swap_back` | the player went to the bench at the very second one of those now leaving came in |
+| starter, late in the game | `late_starter` | started $\times$ the share of regulation gone |
+| period start | `ps_started`, `ps_played` | started, or has played, at a period's first second |
+| fouls | `fouls6` | personal fouls so far $/\,6$ |
+| foul trouble | `foul_trouble` | fouls beyond the period's number, $\max(0,\ \text{fouls} - \text{period})$: more than 1 in the 1st, 2 in the 2nd, 3 in the 3rd, 4 in the 4th |
+| five fouls | `five_fouls` | five fouls |
+| fouled out | (off the bench) | six fouls or ejected: cannot come in |
 
 ## What it changes for the rotation model
 

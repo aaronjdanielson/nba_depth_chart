@@ -27,7 +27,8 @@ def test_every_learned_number_to_the_last_digit(tmp_path):
     for name in C.PRIORITY + VACANCY + C.OPPONENT + C.PAIR + C.FIVE:
         assert f"`{name}`" in text and describe.INPUTS[name]
     n = len(C.PRIORITY) + len(VACANCY) + 3 + len(C.PAIR) + len(C.FIVE)
-    assert "+ ψ(S)" in text and f"ψ(S)   = Σ_k w_five[k] · f_k(S)                            {len(C.FIVE)} inputs" in text and f"Five ψ(S): the five as a whole ({len(C.FIVE)})" in text
+    assert r"+ \psi(S)" in text and r"\psi(S) &= \textstyle\sum_k w^{\text{five}}_k\, f_k(S) && \text{" + f"{len(C.FIVE)} inputs}}" in text
+    assert f"Five ψ(S): the five as a whole ({len(C.FIVE)})" in text and text.count("```math") == 2              # the law, as GitHub renders it
     assert f"{n} weights and the 3 numbers of δ̄: {n + 3} numbers" in text and "## In service" in text and "| 2,460 | 1.2500 | 68.6% |" in text
     assert "chart = C.fit([o for o in ops if o.season <= 2024])" in text and 'Inputs.read("2025-07-01").walk();' in text
     assert "a DNP for any reason counted as the coach's decision" in text and "`dnp_reason_out` false" in text

@@ -723,29 +723,30 @@ $B$, the available players who did not start and are not on court. Every set $I\
 \end{equation}
 When one starter $i$ leaves alone, this is a softmax over the bench, $P(j\mid i)=e^{s_j}/\sum_{k\in B}e^{s_k}$: the chance that $j$ comes in, given that $i$
 started, $j$ did not, and who is available. The inputs are counted before the game by the walk of the chart in service, with its numbers
-(Section~\ref{sec:numbers}). As in the chart, the graph is counted and only the thirteen weights are learned:
+(Section~\ref{sec:numbers}). As in the chart, the graph is counted and only the thirteen weights are learned. Each input is named by its basketball term,
+with the code name it is stored under beside it (Section~\ref{app:glossary}):
 
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{@{}lL{0.17\linewidth}Yr@{}}
+\begin{tabularx}{\linewidth}{@{}lL{0.27\linewidth}Yr@{}}
 \toprule
-& Input & For $j$ on the bench & Weight \\
+& Term (code name) & For $j$ on the bench & Weight \\
 \midrule
-Leave & fill & $\log\mathrm{fill}_{ij}$ (Equation~\ref{eq:fill}) & $+0.644$ \\
-$(i\in O)$ & near & $\kappa_{ij}$: closeness of their positions & $+0.428$ \\
-& apart & $a_{ij}$: the share of $j$'s time spent without $i$ (Equation~\ref{eq:apart}) & $-0.127$ \\
-& plays less & $\log\mu_{ij}$: the rate at which $i$ has played longer than $j$ & $+0.163$ \\
-& edge & $e_{ij}=a_{ij}\,\mathrm{fill}_{ij}\,\mu_{ij}$: how far $j$ stands behind $i$ & $+3.576$ \\
+Leave & subs-in-for rate (\code{fill}) & $\log\mathrm{fill}_{ij}$ (Equation~\ref{eq:fill}) & $+0.644$ \\
+$(i\in O)$ & position match (\code{near}) & $\kappa_{ij}$: closeness of their positions & $+0.428$ \\
+& time apart (\code{apart}) & $a_{ij}$: the share of $j$'s time spent without $i$ (Equation~\ref{eq:apart}) & $-0.127$ \\
+& plays behind (\code{plays_less}) & $\log\mu_{ij}$: the rate at which $i$ has played longer than $j$ & $+0.163$ \\
+& backup (\code{edge}) & $e_{ij}=a_{ij}\,\mathrm{fill}_{ij}\,\mu_{ij}$: how far $j$ stands behind $i$ & $+3.576$ \\
 \midrule
-Stay & lift & $\mathrm{lift}_{jc}$ (Equation~\ref{eq:lift}) & $+0.309$ \\
-$(c\in C\setminus O)$ & conflict & $\mathrm{conf}_{jc}$ (Equation~\ref{eq:conflict}) & $-0.660$ \\
-& bigs & both bigs & $-0.362$ \\
-& guards & both guards & $+0.010$ \\
+Stay & shares the floor (\code{lift}) & $\mathrm{lift}_{jc}$ (Equation~\ref{eq:lift}) & $+0.309$ \\
+$(c\in C\setminus O)$ & same spot (\code{conflict}) & $\mathrm{conf}_{jc}$ (Equation~\ref{eq:conflict}) & $-0.660$ \\
+& two bigs (\code{bigs}) & both bigs & $-0.362$ \\
+& two guards (\code{guards}) & both guards & $+0.010$ \\
 \midrule
-Own & minutes, long & $j$'s long minutes a game / 48 & $+0.453$ \\
-& start rate & log-odds of $j$'s long start rate & $+0.019$ \\
-& played & $j$'s long share of available games played & $-0.310$ \\
-& minutes, short & $j$'s short minutes a game / 48 (time constant two games) & $+3.732$ \\
+Own & minutes (\code{minutes_long_48}) & $j$'s long minutes a game / 48 & $+0.453$ \\
+& starter rate (\code{start_long_logit}) & log-odds of $j$'s long start rate & $+0.019$ \\
+& plays when available (\code{played_long}) & $j$'s long share of available games played & $-0.310$ \\
+& recent minutes (\code{minutes_short_48}) & $j$'s short minutes a game / 48 (time constant two games) & $+3.732$ \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -777,12 +778,77 @@ Scored on & Events & \multicolumn{2}{c}{Log loss} & \multicolumn{2}{c}{Set right
 inputs of the graph (1.051).}
 
 \begin{itemize}
-\item \textbf{The depth edge and the last games' minutes say most.} A bench player directly behind the starter who leaves, and one who has played in the
-last two games, comes in. Fill and position still count beside them.
-\item \textbf{Who stays matters.} A bench player who has played well beside those on court is likelier to come in, and one of the same position as someone who
+\item \textbf{The backup and recent minutes say most.} The starter's backup (the depth edge), and a bench player who has played in the
+last two games, comes in. The subs-in-for rate and position match still count beside them.
+\item \textbf{Who stays matters.} A bench player who shares the floor with those on court is likelier to come in, and one who plays the same spot as someone who
 stays is less likely. A second big is less likely to come in while bigs stay on court.
 \item \textbf{It is a law of substitutions, not of the starting five.} It says nothing about who starts; the chart does that.
 \end{itemize}
+
+\subsection{Every change: a law fitted beside it}
+\label{sec:change}
+The entry law covers a starter's first exit. The every-change law (\code{change.py}) covers every change in regulation: re-entries, bench for bench, and the
+start of a period. It is fitted and stored (\code{2026-12-24_every_change}) but not in service, and nothing a build writes comes from it. Its plan and every form
+tried are in \code{docs/single_entry_law_plan.md}.
+
+\textbf{The law.} At a change at second $t$, the set $O$ leaves the five on court $C$ and $|O|$ players come in from the bench $B$: every available player off the
+court, starters who have left included, less those disqualified (six personal fouls, or ejected, before $t$). Each set $I\subseteq B$ of $|O|$ players comes in
+with probability
+\begin{equation}\label{eq:change}
+ P(I\mid O,C,B,H_t)=\frac{\exp\sum_{j\in I}s_j}{\sum_{I'\subseteq B,\ |I'|=|O|}\exp\sum_{j\in I'}s_j},\qquad
+ s_j=x_j^\top\Bigl(w+\sum_{r\in R_t}w_r\Bigr),
+\end{equation}
+where $H_t$ is the game so far and $x_j$ holds 24 inputs: the entry law's thirteen, counted before the game exactly as in Equation~\ref{eq:entry}, eight of the
+game so far and three of fouls. The weights $w$ are shared. Each regime $r$ has its own copy $w_r$, added when the change is of it; the regimes $R_t$ are read
+from what is known at the change, never from who comes in:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Regime & The change \\
+\midrule
+\code{first} & a starter leaves the court for the first time in the game, and it is not the start of a period \\
+\code{ps} & the start of a period ($t$ a multiple of 720) \\
+\code{bench} & only players who did not start leave, and it is not the start of a period \\
+\code{both} & starters and players who did not start leave together, and it is not the start of a period \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{\code{first} and \code{both} can hold together. A change of none of them is a starter's later exit, and uses the shared weights alone.}
+
+\textbf{The inputs of the game so far.} For a bench player $j$ at the change at second $t$ (the change between seconds $t-1$ and $t$ of regulation, which runs
+from 0 to 2879). The seconds $j$ has played before $t$ are $p_j$; $j$ last left the court at second $\ell_j$; $m_j$ is $j$'s recent minutes a game (the
+chart's \code{minutes_short}); $f_j$ is the number of $j$'s personal fouls at seconds before $t$; the period is $q=1+\lfloor t/720\rfloor$, at most 4.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.30\linewidth}Y@{}}
+\toprule
+Term (code name) & Value \\
+\midrule
+started (\code{started}) & 1 if $j$ started the game \\
+has played (\code{played}) & 1 if $p_j>0$ \\
+rest (\code{log_rest}) & $\log(1+t-\ell_j)/\log 2881$ if $j$ has played, else 0 \\
+minutes still owed (\code{budget_left}) & $(60\,m_j-p_j)/2880$ \\
+swap back (\code{swap_back}) & the number of leavers who came on at second $\ell_j$: $j$ returns for the player who replaced $j$ \\
+starter, late in the game (\code{late_starter}) & started $\times\ t/2880$ \\
+period start (\code{ps_started}, \code{ps_played}) & started, and has played, at the start of a period; 0 at any other change \\
+fouls (\code{fouls6}) & $f_j/6$ \\
+foul trouble (\code{foul_trouble}) & $\max(0,f_j-q)$ \\
+five fouls (\code{five_fouls}) & 1 if $f_j\ge5$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Personal fouls are the play-by-play's foul actions less technical, delay, defensive three seconds, excess timeout, hanging and flopping fouls, a double
+personal counting for both players. A foul's second is the whole seconds elapsed in the game at its clock reading.}
+
+\textbf{Events and fit.} An event is a change in regulation with five on court before and after, as many coming in as leaving, nobody unavailable coming in,
+and a bench of at most 13, disqualified players counted; a change in which a disqualified player came in is left out. The 120 weights maximise
+$\sum_e\log P(I_e\mid\cdot)-\tfrac12\lambda\|w\|^2-\tfrac12\lambda_c\sum_r\|w_r\|^2$, with $\lambda=10^{-3}$ on the shared weights and $\lambda_c=10^{-5}$ on the
+copies, from zero by L-BFGS-B with the exact gradient (\code{scripts/fit_change.py}).
+
+\textbf{Results.} CHANGE_RESULTS
 
 \section{What is stored, and how to use it}
 \label{sec:use}
@@ -1018,5 +1084,37 @@ and with its own for any the chart lacks: a chart saved before a number existed 
 know, or with another value of one that describes the data (\code{replacement.FIXED}). The charts saved from 21 December also hold who counted as available,
 \code{dnp_reason_out} (Section~\ref{sec:inputs}): true in the corrected charts and in that of 22 December. The code accepts either value, and a chart without it
 counted every DNP as available. A chart fitted from 22 December may also hold the terms of the whole five, under \code{five}.
+
+\clearpage
+\section{Glossary}
+\label{app:glossary}
+Basketball terms for the inputs that compare two players or describe one, and the code names their weights are stored under in \code{chart.json} and
+\code{entry.json}. The code names stay as they are: stored versions and the rotation model read the weights by them. For a pair, $j$ is the player who might
+come in (or start), $i$ one who goes out (or is missing), and $c$ a teammate who stays on the floor.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.19\linewidth}L{0.27\linewidth}Y@{}}
+\toprule
+Term & Code names & What it measures \\
+\midrule
+subs-in-for rate & \code{fill}, \code{fills_missing}, \code{filled_by_missing} & How often $j$ has checked in when $i$ went to the bench with $j$ available on it
+ (Equation~\ref{eq:fill}). When several change at once, each player coming in is shared among those going out by closeness of position. Pulled toward the
+ league's rate for players that many positions apart. \\
+position match & \code{near} & How close their listed positions are on PG, SG, SF, PF, C: 1 for the same spot, $\times e^{-0.2}$ a step ($\kappa_{ij}$). \\
+time apart & \code{apart} & The share of $j$'s minutes played without $i$ on the floor (Equation~\ref{eq:apart}). \\
+plays behind & \code{plays_less} & How often $i$ has played more minutes than $j$ in a game they both played ($\mu_{ij}$). \\
+backup & \code{edge}, \code{depth_edge_starters}, \code{depth_edge_other}, \code{behind_missing} & Time apart $\times$ subs-in-for rate $\times$ plays behind:
+ $j$ seldom plays beside $i$, checks in for $i$, and plays less. The depth edge. \\
+shares the floor & \code{lift} & How much more $j$ and $c$ have been on the floor together than their minutes alone would give (Equation~\ref{eq:lift}). \\
+same spot & \code{conflict} & Close positions, and seldom on the floor together (Equation~\ref{eq:conflict}). \\
+two bigs, two guards & \code{bigs}, \code{guards}, \code{two_bigs}, \code{two_guards} & Both are bigs (PF, C), or both guards (PG, SG). \\
+recent minutes & \code{minutes_short_48} & Minutes a game, weighted to the last two games (time constant 2), / 48. \\
+minutes & \code{minutes_long_48} & Minutes a game over a longer run (time constant 25 games), / 48. \\
+starter rate & \code{start_long_logit} & How often the player starts (time constant 25 games), as log-odds. \\
+plays when available & \code{played_long} & The share of the games the player was available for in which the player played. \\
+\bottomrule
+\end{tabularx}
+\end{center}
 
 \end{document}
