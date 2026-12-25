@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Fit the every-change law and store it as a new version: python scripts/fit_change.py <version> [--chart <chart version>]
+"""Fit the every-change law and store it as a new version: python scripts/fit_change.py <version> [--chart <chart version>] [--against <change version>]
 
 The events are counted by the walk of the chart named (default: the chart in service), with its numbers and its rule of who was
-available, and the personal fouls of the hub's play-by-play. Fitted twice: to 2018-19 .. 2022-23 and scored on 2023-24, where the
+available, and the personal fouls and the score of the hub's play-by-play. Fitted twice: to 2018-19 .. 2022-23 and scored on 2023-24, where the
 form was chosen; and to 2018-19 .. 2023-24 and scored on 2024-25, the confirmation. The second fit is the one stored, with a parity
 file: changes of 2024-25 with each bench player's inputs and chance, for a reader to recompute. Later seasons are not read. A version
-is never overwritten; no script puts one in service yet (its pregame tables must first be agreed and declared with the hub)."""
+is never overwritten; no script puts one in service yet (its pregame tables must first be agreed and declared with the hub).
+--against: a stored version (fitted to the same seasons) scored on the same changes of 2024-25, and the difference per change, with a
+90% interval from resampling games, overall and by who left."""
 import argparse
 import json
 import sys
@@ -30,6 +32,21 @@ def summary(law, events) -> dict:
     return dict(n_events=len(events), log_loss=round(float(s["loss"].mean()), 4), set_right=round(float(s["right"].mean()), 4), by_who_left=by)
 
 
+def interval(d, games, n=2000, seed=0) -> list[float]:
+    """90% interval of the mean of d, resampling games."""
+    at = {g: q for q, g in enumerate(dict.fromkeys(games))}; g = np.array([at[x] for x in games]); S, N = np.bincount(g, d), np.bincount(g)
+    rng = np.random.default_rng(seed); ms = [S[i].sum() / N[i].sum() for i in (rng.integers(0, len(S), len(S)) for _ in range(n))]
+    return [round(float(np.quantile(ms, 0.05)), 4), round(float(np.quantile(ms, 0.95)), 4)]
+
+
+def against(law, old, events) -> dict:
+    """Per change, the log loss under ``law`` less that under ``old``: mean and interval, overall and by who left."""
+    d = K.score(law, events)["loss"] - K.score(old, events)["loss"]; w = np.array([e.who_left for e in events]); games = [e.game_id for e in events]
+    def one(m):
+        return dict(n_events=int(m.sum()), diff=round(float(d[m].mean()), 4), interval_90=interval(d[m], [x for x, y in zip(games, m) if y]))
+    return dict(all=one(np.ones(len(d), bool)), by_who_left={k: one(w == k) for k in sorted(set(w))})
+
+
 def parity(law, events, n=PARITY, seed=0) -> list[dict]:
     pick = sorted(np.random.default_rng(seed).choice(len(events), size=min(n, len(events)), replace=False).tolist()); out = []
     for q in pick:
@@ -42,6 +59,7 @@ def parity(law, events, n=PARITY, seed=0) -> list[dict]:
 
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0]); a.add_argument("version"); a.add_argument("--chart", help="the chart whose walk counts the inputs")
+    a.add_argument("--against", help="a stored change version to score on the same changes of 2024-25")
     a = a.parse_args(); to = version_dir(a.version, "change")
     if to.exists():
         print(f"{to} exists; a version is never overwritten"); return 1
@@ -54,6 +72,9 @@ def main() -> int:
             print("the fit did not converge", law.report); return 1
         te = [e for e in events if e.season == season]; scores[f"{label}, fitted to {fitted_to}"] = summary(law, te)
         print(label, law.report, json.dumps(scores[f"{label}, fitted to {fitted_to}"]), flush=True)
+    if a.against:
+        old = K.Change.load(version_dir(a.against, "change") / "change.json")
+        scores[f"{SPLITS[-1][0]}, less {a.against}"] = against(law, old, te); print(json.dumps(scores[f"{SPLITS[-1][0]}, less {a.against}"]), flush=True)
     law.report.update(chart=name, fitted_to=SPLITS[-1][3], left_out=dict(left_out))
     to.mkdir(parents=True); law.save(to / "change.json")
     (to / "parity.json").write_text(json.dumps(dict(about="changes of 2024-25: each bench player's inputs (change.BASE), the regimes of the change and the chance "

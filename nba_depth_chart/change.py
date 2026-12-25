@@ -7,8 +7,8 @@ included, less those disqualified (six personal fouls, or ejected, before the ch
     P(In = I | Out, C, B, the game so far) = exp(sum_{j in I} s_j) / sum over sets I' of |Out| players of B of exp(sum_{j in I'} s_j)
     s_j = x_j . (w + sum_{r : the change is of regime r} w_r)
 
-x_j is player j's 24 inputs (``BASE``): the entry law's 13 counted before the game (``entry.inputs``), 8 of the game so far (``GAME``)
-and 3 of fouls (``FOUL``). w are the shared weights; each regime r of ``REGIMES`` has a copy w_r, added when the change is of it, and
+x_j is player j's 28 inputs (``BASE``): the entry law's 13 counted before the game (``entry.inputs``), 8 of the game so far (``GAME``),
+3 of fouls (``FOUL``) and 4 of the score (``MARGIN``). w are the shared weights; each regime r of ``REGIMES`` has a copy w_r, added when the change is of it, and
 read from what is known at the change, never from who came in:
 
     first   a starter leaves the court for the first time in the game, and it is not the start of a period
@@ -33,10 +33,21 @@ and of fouls, counting j's personal fouls at seconds before t (``fouls``):
     foul_trouble  max(0, fouls - the period's number), the period being 1 + t // 720 (at most 4)
     five_fouls    1 if fouls >= 5
 
+and of the score: with m the team's score less the other's after the last scoring action at a second before t (``margins``; a score
+at the change's own second may follow it), g = min(|m|, 30) / 10 and late = t / 2880,
+
+    gap_started       started * g                       a starter comes back less in a lopsided game
+    gap_late_started  started * g * late                the same, growing through the game
+    gap_late_minutes  minutes_long_48 * g * late        late in a lopsided game, who usually plays little comes in
+    close_q4_started  started * [t >= 2160] * [|m| <= 6]    starters close a close fourth quarter
+
+Which team leads was tried and added nothing (docs/single_entry_law_plan.md).
+
 Fitted by exact penalised maximum likelihood over every set that could have come in, from zero, with a ridge of ``RIDGE[0]`` on the
 shared weights and ``RIDGE[1]`` on the copies. The bench (disqualified players counted) is at most ``entry.MAX_BENCH``; a change in
-which a disqualified player came in is left out. New inputs go at the end of ``BASE``; ``Change.load`` refuses weights whose names
-differ."""
+which a disqualified player came in is left out. New inputs go at the end of ``BASE``; ``Change.load`` gives a version fitted before
+some of them (its names a leading part of ``BASE``, each with its copies) zero weight on those it lacks, which changes none of its
+chances, and refuses any other names."""
 from __future__ import annotations
 
 import json
@@ -56,13 +67,16 @@ from nba_depth_chart.replacement import CONSTANTS
 
 GAME = ["started", "played", "log_rest", "budget_left", "swap_back", "late_starter", "ps_started", "ps_played"]
 FOUL = ["fouls6", "foul_trouble", "five_fouls"]
-BASE = E.NAMES + GAME + FOUL
+MARGIN = ["gap_started", "gap_late_started", "gap_late_minutes", "close_q4_started"]
+BASE = E.NAMES + GAME + FOUL + MARGIN
 REGIMES = ["first", "ps", "bench", "both"]
 NAMES = BASE + [f"{r}:{n}" for r in REGIMES for n in BASE]
 RIDGE = (1e-3, 1e-5)                            # on the shared weights, on the regimes' copies
 SOLVER_OPTIONS = dict(maxiter=1000)
 DISQUALIFIED = 6                                # personal fouls
 _MS = FEATURES.index("minutes_short")
+_ML = E.NAMES.index("minutes_long_48")
+CLOSE, CLOSE_FROM = 6, 3 * PERIOD_S             # points, and the second the fourth quarter begins
 _LOG_T = np.log1p(T_REG)
 
 # Fouls that count towards disqualification: every PlayByPlayV3 Foul action but these. A double personal gives both players a foul.
@@ -106,6 +120,32 @@ def fouls(actions) -> tuple[dict, dict]:
     return {k: np.sort(np.array(v)) for k, v in out.items()}, ejected
 
 
+def margins(actions) -> dict:
+    """From PlayByPlayV3 actions (``hub.scores``): {game_id: (home team id, seconds of the scoring actions in order, the home team's
+    score less the visitors' after each)}. The home team is the team of the actions marked "h"."""
+    home = actions[(actions.location == "h") & (actions.teamId > 0)].groupby("GAME_ID").teamId.agg(lambda x: int(x.mode().iloc[0]))
+    sc = actions[actions.scoreHome.notna()].copy(); sc["sec"] = [second(int(p), c) for p, c in zip(sc.period, sc.clock)]
+    sc = sc.sort_values(["GAME_ID", "period", "sec", "actionNumber"]); out = {}
+    for gid, g in sc.groupby("GAME_ID", sort=False):
+        if gid in home.index:
+            out[gid] = (int(home[gid]), g.sec.to_numpy(np.int64), (g.scoreHome.astype(int) - g.scoreAway.astype(int)).to_numpy(np.int64))
+    return out
+
+
+def margin(table: dict, game_id: str, team_id: int, t: int) -> int:
+    """The team's score less the other's after the last scoring action at a second before t (``margins``' table)."""
+    if game_id not in table:
+        raise KeyError(f"no score for game {game_id}: the margin inputs need its play-by-play")
+    home, sec, m = table[game_id]; i = int(np.searchsorted(sec, t, side="left")) - 1; v = int(m[i]) if i >= 0 else 0
+    return v if int(team_id) == home else -v
+
+
+def margin_inputs(started: np.ndarray, minutes_long_48: np.ndarray, m: int, t: int) -> np.ndarray:
+    """(n, len(MARGIN)) the score inputs of bench players who started (``started``, 0/1) and play ``minutes_long_48``, at margin m."""
+    g = min(abs(m), 30) / 10; late = t / T_REG; st = np.asarray(started, float)
+    return np.stack([st * g, st * g * late, np.asarray(minutes_long_48, float) * g * late, st * float(t >= CLOSE_FROM and abs(m) <= CLOSE)], axis=1)
+
+
 @dataclass
 class Event:
     """A change: the bench's inputs, who of the bench came in, and what is known of the change."""
@@ -116,6 +156,7 @@ class Event:
     came_in: np.ndarray                         # (n,) bool
     regimes: np.ndarray                         # (len(REGIMES),) bool
     starters_left: int; starters_in: int; k: int
+    margin: int = 0                             # the team's score less the other's (``margin``)
 
     def x(self) -> np.ndarray:
         """(n, len(NAMES)): the inputs, then a copy for each regime, zero where the change is not of it."""
@@ -129,9 +170,10 @@ class Event:
                 "starters, a first exit" if self.regimes[0] else "starters, later")
 
 
-def game_events(row, game, const: dict, fouls_: dict, ejected: dict, left_out: Counter | None = None) -> list[Event]:
+def game_events(row, game, const: dict, fouls_: dict, ejected: dict, scores: dict, left_out: Counter | None = None) -> list[Event]:
     """The changes of a played game: ``row`` is what was known before it (``history.Row``), ``game`` its rotation (``history.Game``),
-    ``fouls_``, ``ejected`` as ``fouls`` gives them. ``left_out``: counts the changes not made events, by reason."""
+    ``fouls_``, ``ejected`` as ``fouls`` gives them, ``scores`` as ``margins`` does. ``left_out``: counts the changes not made events,
+    by reason."""
     if not game.complete or game.packed is None or int(game.started.sum()) != 5:
         return []
     left_out = Counter() if left_out is None else left_out
@@ -161,12 +203,13 @@ def game_events(row, game, const: dict, fouls_: dict, ejected: dict, left_out: C
             g = np.stack([st, played.astype(float), rest, (budget[b] - cs[t, b]) / T_REG, swap, st * t / T_REG, st * ps, played * float(ps)], axis=1)
             period = min(t // PERIOD_S, PERIODS - 1) + 1
             f = np.stack([nf / DISQUALIFIED, np.maximum(0, nf - period), (nf >= 5).astype(float)], axis=1)
-            x = np.concatenate([E.inputs(c, o, np.flatnonzero(before & after), b), g, f], axis=1).astype(np.float32)
+            x = E.inputs(c, o, np.flatnonzero(before & after), b); mg = margin(scores, row.game_id, row.team_id, int(t))
+            x = np.concatenate([x, g, f, margin_inputs(st, x[:, _ML], mg, int(t))], axis=1).astype(np.float32)
             sl, k = int((left & started).sum()), int(left.sum())
             regimes = np.array([bool(first.any()) and not ps, ps, not ps and sl == 0, not ps and 0 < sl < k])
             keep = ~disq
             out.append(Event(row.game_id, row.team_id, row.season, int(t), game.members[b][keep].astype(np.int64), x[keep], came[b][keep], regimes,
-                             sl, int((came & started).sum()), k))
+                             sl, int((came & started).sum()), k, mg))
         last_out[left] = t; last_in[came] = t; gone |= left & started                 # the game's state after this second
     return out
 
@@ -210,13 +253,16 @@ class Change:
 
     @staticmethod
     def load(path: Path) -> "Change":
-        """Refuses weights whose names are not this code's, and numbers this code cannot walk with (``chart.own_constants``)."""
+        """Refuses weights whose names are not this code's, or those of a version fitted before the last inputs of ``BASE`` (to which
+        it gives zero weight on the inputs it lacks), and numbers this code cannot walk with (``chart.own_constants``)."""
         from nba_depth_chart.chart import own_constants
-        d = json.loads(Path(path).read_text())
-        if list(d["weights"]) != NAMES:
-            raise ValueError(f"{path}: inputs {list(d['weights'])} are not this code's {NAMES}")
+        d = json.loads(Path(path).read_text()); names = list(d["weights"]); base = [n for n in names if ":" not in n]
+        if base != BASE[:len(base)] or names != base + [f"{r}:{n}" for r in REGIMES for n in base]:
+            raise ValueError(f"{path}: inputs {names} are not this code's {NAMES}, nor those of a version fitted before its last inputs")
+        W = np.zeros((1 + len(REGIMES), len(BASE)))
+        W[:, :len(base)] = np.array(list(d["weights"].values()), dtype=np.float64).reshape(1 + len(REGIMES), len(base))
         constants, rule = own_constants(path, d.get("constants", {}))
-        return Change(np.array(list(d["weights"].values()), dtype=np.float64), constants, rule, d.get("report", {}))
+        return Change(W.ravel(), constants, rule, d.get("report", {}))
 
 
 def fit(events: list[Event], ridge=RIDGE, constants: dict | None = None, dnp_reason_out: bool = True) -> Change:

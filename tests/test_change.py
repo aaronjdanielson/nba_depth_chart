@@ -1,4 +1,5 @@
-"""The every-change law: fouls from play-by-play, its events and inputs by hand, its law, its fit, its weights on disk. No hub."""
+"""The every-change law: fouls and the score from play-by-play, its events and inputs by hand, its law, its fit, its weights on disk.
+No hub."""
 import json
 from collections import Counter
 from itertools import combinations
@@ -34,6 +35,30 @@ def test_personal_fouls_from_play_by_play():
     assert {k: v.tolist() for k, v in K.fouls(b)[0].items()} == {("g", 1, 10): [60, PERIOD_S + 30], ("g", 2, 20): [PERIOD_S + 30]}
 
 
+def test_the_score_from_play_by_play():
+    a = pd.DataFrame([dict(GAME_ID="g", actionNumber=1, period=1, clock="PT12M00.00S", teamId=0, location="", scoreHome=0, scoreAway=0),
+                      dict(GAME_ID="g", actionNumber=4, period=1, clock="PT11M00.00S", teamId=7, location="v", scoreHome=0, scoreAway=2),
+                      dict(GAME_ID="g", actionNumber=3, period=1, clock="PT11M30.00S", teamId=8, location="h", scoreHome=None, scoreAway=None),
+                      dict(GAME_ID="g", actionNumber=6, period=2, clock="PT12M00.00S", teamId=8, location="h", scoreHome=3, scoreAway=2),
+                      dict(GAME_ID="g", actionNumber=5, period=1, clock="PT11M00.00S", teamId=8, location="h", scoreHome=1, scoreAway=2),
+                      dict(GAME_ID="x", actionNumber=1, period=1, clock="PT11M00.00S", teamId=0, location="", scoreHome=2, scoreAway=0)])
+    a[["scoreHome", "scoreAway"]] = a[["scoreHome", "scoreAway"]].astype("Int64")
+    table = K.margins(a)                            # game x has no action marked "h": no home team, no table
+    assert list(table) == ["g"] and table["g"][0] == 8 and table["g"][1].tolist() == [0, 60, 60, PERIOD_S] and table["g"][2].tolist() == [0, -2, -1, 1]
+    # a score at the change's own second is not used: it may follow the change
+    assert [K.margin(table, "g", 8, t) for t in (0, 60, 61, PERIOD_S, PERIOD_S + 1)] == [0, 0, -1, -1, 1] and K.margin(table, "g", 7, 61) == 1
+    with pytest.raises(KeyError, match="no score"):
+        K.margin(table, "x", 8, 100)
+
+
+def test_the_score_inputs():
+    st, ml = np.array([1, 0, 1]), np.array([0.6, 0.2, 0.7])
+    for m, t in ((0, 100), (-12, 1440), (40, 2500), (6, 2160), (-5, 2159), (7, 2800)):
+        g, late = min(abs(m), 30) / 10, t / T_REG; close = float(t >= 2160 and abs(m) <= 6)
+        np.testing.assert_allclose(K.margin_inputs(st, ml, m, t), np.stack([st * g, st * g * late, ml * g * late, st * close], axis=1), rtol=1e-12)
+    assert K.margin_inputs(st, ml, -6, 2160)[:, 3].tolist() == [1, 0, 1] and K.margin_inputs(st, ml, 7, 2800)[:, 3].tolist() == [0, 0, 0]
+
+
 def by_hand():
     """A made-up game: its changes, fouls and the events made of them."""
     changes = {100: ({0}, {5}),                     # a starter's first exit
@@ -50,7 +75,9 @@ def by_hand():
     started = np.isin(np.arange(10), [0, 1, 2, 3, 4]); g = made_up_game(X, started, np.ones(10, bool)); F_, R, P = History(listings()).before(1, 2025, g.members)
     r = Row(g.game_id, 1, 2, 2025, g.date, g.members, g.available, F_, R, P, g.started, None)
     fouls = {(g.game_id, 1, 102): np.array([100, 200, 300, 400, 500]), (g.game_id, 1, 105): np.array([150, 180]), (g.game_id, 1, 106): np.arange(790, 796)}
-    left_out = Counter(); ev = K.game_events(r, g, CONSTANTS, fouls, {}, left_out)
+    # team 1 is the visitor: scores at seconds 50, 800 and 850, the home team's lead 3, -10 and -12
+    scores = {g.game_id: (2, np.array([50, 800, 850]), np.array([3, -10, -12]))}
+    left_out = Counter(); ev = K.game_events(r, g, CONSTANTS, fouls, {}, scores, left_out)
     return r, g, ev, left_out
 
 
@@ -65,6 +92,7 @@ def test_events_by_hand():
     assert [e.who_left for e in ev] == ["starters, a first exit", "bench only", "period start", "both", "bench only"]
     assert [(e.starters_left, e.starters_in, e.k) for e in ev] == [(1, 0, 1), (0, 1, 1), (1, 0, 1), (1, 0, 2), (0, 0, 1)]
     c = E.counted(r.feats, r.roles, r.pairs, CONSTANTS); np.testing.assert_allclose(ev[3].base[:, :len(E.NAMES)], E.inputs(c, [2, 6], [0, 3, 4], [1, 5, 7, 8, 9]), rtol=1e-6)
+    assert [e.margin for e in ev] == [-3, -3, -3, -3, 12]
     assert ev[1].base[0, K.BASE.index("swap_back")] == 1 and ev[1].base[1:, K.BASE.index("swap_back")].tolist() == [0, 0, 0, 0]
 
 
@@ -76,7 +104,9 @@ def test_the_game_and_foul_inputs_by_hand():
         st = float(j < 5); pl = float(played_s[j] > 0)
         want = dict(started=st, played=pl, log_rest=np.log1p(900 - last_out[j]) / L if pl else 0.0, budget_left=(ms[j] * 60 - played_s[j]) / T_REG,
                     swap_back=float(j == 2), late_starter=st * 900 / T_REG, ps_started=0.0, ps_played=0.0,
-                    fouls6=nf[j] / 6, foul_trouble=max(0, nf[j] - 2), five_fouls=float(nf[j] >= 5))
+                    fouls6=nf[j] / 6, foul_trouble=max(0, nf[j] - 2), five_fouls=float(nf[j] >= 5),
+                    gap_started=st * 1.2, gap_late_started=st * 1.2 * 900 / T_REG, gap_late_minutes=e.base[q, K.BASE.index("minutes_long_48")] * 1.2 * 900 / T_REG,
+                    close_q4_started=0.0)
         np.testing.assert_allclose([e.base[q, K.BASE.index(n)] for n in want], list(want.values()), rtol=1e-6, atol=1e-7)
     p = ev[2]; assert p.base[:, K.BASE.index("ps_played")].tolist() == [1, 0, 0, 0, 0] and p.base[:, K.BASE.index("ps_started")].tolist() == [0] * 5
 
@@ -104,7 +134,7 @@ def test_the_gradient_and_the_fit():
     f, g = E._objective(w, G, len(ev), ridge); h = 1e-6
     num = [(E._objective(w + h * e, G, len(ev), ridge)[0] - E._objective(w - h * e, G, len(ev), ridge)[0]) / (2 * h) for e in np.eye(len(w))]
     np.testing.assert_allclose(g, num, rtol=1e-4, atol=1e-7)
-    law = K.fit(ev); assert law.report["converged"] and np.abs(E._objective(law.weights, G, len(ev), ridge)[1]).max() < 1e-5
+    law = K.fit(ev); assert law.report["converged"] and np.abs(E._objective(law.weights, G, len(ev), ridge)[1]).max() < 5e-5     # 140 weights, made-up events
     s = K.score(law, ev); assert abs(s["loss"].mean() + 0.5 * law.weights @ (ridge * law.weights) - law.report["mean_loss"]) < 1e-6
     one = [law.chances(e.base, e.regimes, e.k) for e in ev[:20]]
     np.testing.assert_allclose([-np.log(np.prod(p[e.came_in])) for p, e in zip(one, ev[:20]) if e.k == 1], [x for x, e in zip(s["loss"][:20], ev[:20]) if e.k == 1], rtol=1e-4)
@@ -117,3 +147,22 @@ def test_save_and_load(tmp_path):
     (tmp_path / "renamed.json").write_text(json.dumps(d))
     with pytest.raises(ValueError, match="not this code's"):
         K.Change.load(tmp_path / "renamed.json")
+
+
+def test_a_version_fitted_before_the_score_inputs(tmp_path):
+    """Its names are a leading part of BASE, each with its copies: it loads with zero weight on the score inputs, its chances unchanged."""
+    old = K.BASE[:len(K.BASE) - len(K.MARGIN)]; names = old + [f"{r}:{n}" for r in K.REGIMES for n in old]
+    rng = np.random.default_rng(3); w = rng.normal(size=len(names))
+    (tmp_path / "old.json").write_text(json.dumps(dict(weights=dict(zip(names, w.tolist())), constants=dict(OWN, dnp_reason_out=True))))
+    law = K.Change.load(tmp_path / "old.json"); W = law.weights.reshape(1 + len(K.REGIMES), len(K.BASE))
+    np.testing.assert_array_equal(W[:, :len(old)].ravel(), w); assert not W[:, len(old):].any()
+    base = rng.normal(size=(6, len(K.BASE))); regimes = [False, False, True, False]
+    s = base[:, :len(old)] @ (np.r_[1.0, np.asarray(regimes, float)] @ w.reshape(1 + len(K.REGIMES), len(old)))
+    sets = list(combinations(range(6), 2)); e = np.array([np.exp(s[a] + s[b]) for a, b in sets])
+    np.testing.assert_allclose(law.chances(base, regimes, 2), [sum(e[q] for q, ab in enumerate(sets) if j in ab) / e.sum() for j in range(6)], rtol=1e-10)
+    # not a leading part (an input left out from the middle), or copies out of order: refused
+    for bad in (old[:5] + old[6:], None):
+        n2 = (bad + [f"{r}:{n}" for r in K.REGIMES for n in bad]) if bad else old + [f"{r}:{n}" for r in reversed(K.REGIMES) for n in old]
+        (tmp_path / "bad.json").write_text(json.dumps(dict(weights={n: 0.0 for n in n2}, constants=dict(OWN, dnp_reason_out=True))))
+        with pytest.raises(ValueError, match="not this code's"):
+            K.Change.load(tmp_path / "bad.json")

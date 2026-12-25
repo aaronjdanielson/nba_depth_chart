@@ -201,8 +201,26 @@ fail it. Who left is known at the change.
    - First exits: unchanged. The 0.011 gap is still open, so steps 1–2 come next.
 8. **Confirm and build.**
    - Confirm on 2024-25. Done: BB passes (step 2).
-   - Fit as a new version (never overwriting one), with new names at the end of the law's lists.
+   - Fit as a new version (never overwriting one), with new names at the end of the law's lists. Done, 24 December (the user's
+     go-ahead): `2026-12-24_every_change` (`change.py`, `scripts/fit_change.py`), not in service, with a parity file of 200 changes.
    - Promote only when the user decides.
+9. **The score (the user, 25 December). Done, kept: `2026-12-25_margin`.** BB missed late re-entries (bench for bench, starter for
+   starter), and the score margin was the likely missing input.
+   - The margin d: the team's score less the other's after the last scoring action at a second before the change. With
+     g = min(|d|, 30)/10 and late = t/2880, the candidate inputs: `gap_started` (started × g), `gap_late_started` (× late),
+     `gap_late_minutes` (minutes_long_48 × g × late), `lead_late_started` (started × clip(d, −30, 30)/10 × late),
+     `close_q4_started` (started, in the fourth quarter within 6 points). Each with its regime copies.
+   - Forms: G1 (the first two), G2 (G1 + `gap_late_minutes`), G3 (G2 + `lead_late_started`), G4 (G2 + `close_q4_started`).
+   - Rule, fixed before scoring: among forms whose every-change difference from BB has a 90% interval below zero, the lowest 2023-24
+     log loss, preferring the simpler within 0.001; first exits no worse than +0.002 (upper bound).
+   - 2023-24 (BB 1.3889): G1 1.3657, G2 1.3445, G3 1.3445, G4 1.3390 (−0.050 [−0.054, −0.046]); all pass; G4 chosen; first exits
+     −0.0002 [−0.0006, +0.0001]. G4 by who left: bench only −0.064, both −0.172, later starter exits −0.034, period starts −0.040.
+     By who came in: bench for bench −0.28, mixed −0.10, starter for starter −0.018. Fourth quarter −0.15: over 15 points −0.44,
+     within 6 −0.10, 7 to 15 +0.021 (worse; no input of its own).
+   - Confirmed on 2024-25 (rule fixed before scoring: interval below zero, first exits ≤ +0.002): 1.3612 against BB's 1.4119,
+     −0.051 [−0.055, −0.047]; first exits −0.0002 [−0.0006, +0.0002]; bench only −0.055, both −0.197, later −0.036, period starts −0.033.
+   - Built (the user's go-ahead): `MARGIN` at the end of `change.BASE`, `hub.scores`, `change.margins`; `Change.load` reads the
+     earlier version with zero weight on the score.
 
 ## Terms
 
@@ -238,6 +256,10 @@ The game's state at the change (the every-change law only, not in service):
 | fouls | `fouls6` | personal fouls so far $/\,6$ |
 | foul trouble | `foul_trouble` | fouls beyond the period's number, $\max(0,\ \text{fouls} - \text{period})$: more than 1 in the 1st, 2 in the 2nd, 3 in the 3rd, 4 in the 4th |
 | five fouls | `five_fouls` | five fouls |
+| margin, starter | `gap_started` | started × the size of the score margin (capped at 30) / 10 |
+| margin late, starter | `gap_late_started` | the same × the share of regulation gone |
+| margin late, minutes | `gap_late_minutes` | the player's minutes / 48 × the margin's size / 10 × the share of regulation gone |
+| close fourth quarter, starter | `close_q4_started` | started, in the fourth quarter with the margin within 6 |
 | fouled out | (off the bench) | six fouls or ejected: cannot come in |
 
 ## What it changes for the rotation model

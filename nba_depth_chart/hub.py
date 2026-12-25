@@ -75,6 +75,13 @@ def actions(season: int, types: tuple[str, ...] = ("Foul", "Ejection")) -> pd.Da
     return d[d.GAME_ID.str.startswith("002") & (d.period <= 4)].reset_index(drop=True)
 
 
+def scores(season: int) -> pd.DataFrame:
+    """Every PlayByPlayV3 action of one season's regular-season games in regulation, for the score: GAME_ID, actionNumber, period,
+    clock, teamId, location ("h" for the home team's actions, "v" for the visitors'), scoreHome, scoreAway (set on scoring actions)."""
+    d = pd.read_parquet(ACTIONS / f"{season}.parquet", columns=["GAME_ID", "actionNumber", "period", "clock", "teamId", "location", "scoreHome", "scoreAway"])
+    return d[d.GAME_ID.str.startswith("002") & (d.period <= 4)].reset_index(drop=True)
+
+
 def listings() -> tuple[pd.DataFrame, pd.DataFrame]:
     """(per season, today's directory): player_id, season, position, height as listed."""
     a = _sql("select source_player_id player_id, season, position, height from players where league_id = 'NBA' and season >= 2014 and bio_source is not null")

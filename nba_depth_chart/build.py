@@ -49,14 +49,15 @@ class Inputs:
                 for e in game_events(r, g, constants, left_out)]
 
     def changes(self, dnp_reason_out: bool, constants: dict, left_out: Counter | None = None) -> list:
-        """The every-change law's events of every played game (``change.game_events``), with the fouls of ``hub.actions``."""
+        """The every-change law's events of every played game (``change.game_events``), with the fouls of ``hub.actions`` and the
+        score of ``hub.scores``."""
         from nba_depth_chart import change
-        seasons = sorted(self.games.season.unique().tolist()); fouls, ejected = {}, {}
+        seasons = sorted(self.games.season.unique().tolist()); fouls, ejected, scores = {}, {}, {}
         for s in seasons:
-            f, e = change.fouls(hub.actions(int(s))); fouls.update(f); ejected.update(e)
+            f, e = change.fouls(hub.actions(int(s))); fouls.update(f); ejected.update(e); scores.update(change.margins(hub.scores(int(s))))
         h = History(Listings(self.seasons, self.directory), constants)
         return [e for r, g in walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h, with_games=True)
-                for e in change.game_events(r, g, constants, fouls, ejected, left_out)]
+                for e in change.game_events(r, g, constants, fouls, ejected, scores, left_out)]
 
     def described_actions(self) -> list[dict]:
         """The play-by-play files ``changes`` reads, for provenance."""

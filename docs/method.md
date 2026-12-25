@@ -855,6 +855,28 @@ A trial build in scratch with it in service wrote the other four tables of the h
 250,453 rows, equal value for value to the tables the rotation model had measured on. The hub declared the three tables before the law
 was put in service.
 
+## Every change (24 December 2026)
+
+The every-change law (`change.py`, the specification's "Every change: a law fitted beside it") extends the entry law to every change
+in regulation, with the game's state and fouls, and copies of every weight for first exits, period starts, bench-only and mixed changes.
+`docs/single_entry_law_plan.md` records every form tried, the pass marks fixed before scoring and the diagnosis that led to this form.
+`scripts/fit_change.py` stored it as `2026-12-24_every_change`, not in service. Its events are those of the scratch confirmation, value
+for value (checked on 2018-19's 46,429), and its scores the same: 1.389 on 2023-24, 1.412 on 2024-25 (0.942 on first exits, against
+0.945 for the entry law). Refitted from the same events, a few weights of inputs that move together (the first-exit copies of rest,
+has played and starter late in the game) moved by up to 0.30; the chances on the parity changes moved by at most 0.003.
+
+## The score in the every-change law (25 December 2026)
+
+The every-change law missed late re-entries (bench for bench +0.027, starter for starter +0.020 against the reference on 2024-25), so
+the score margin was tried. Five forms were fitted to 2018-19 to 2022-23 on the same events and scored on 2023-24, under a rule fixed
+before scoring (`docs/single_entry_law_plan.md`, step 9). The rule chose G4: four inputs of the margin before the change (its size for
+starters, its size late in the game for starters and by usual minutes, and a close fourth quarter for starters), 1.389 → 1.339. Which
+team leads added nothing. `scripts/fit_change.py 2026-12-25_margin --against 2026-12-24_every_change` stored it, not in service: its
+2023-24 score equals the experiment's (1.3390), and on 2024-25 it scores 1.3612 against 1.4119, −0.051 [−0.055, −0.047], with first
+exits unchanged (−0.0002 [−0.0006, +0.0002]); every group by who left is better. The margin comes from the running score of the
+hub's play-by-play (`hub.scores`, `change.margins`). The new inputs go at the end of `change.BASE`; `Change.load` reads the earlier
+version with zero weight on them, and its parity file still holds exactly.
+
 ## A player's standing, given who is available (22 and 23 December 2026)
 
 The chart conditions on who is available, but it also leans on the team's last game. On 21 December Cameron Boozer came back from an
