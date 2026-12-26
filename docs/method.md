@@ -877,6 +877,19 @@ exits unchanged (−0.0002 [−0.0006, +0.0002]); every group by who left is bet
 hub's play-by-play (`hub.scores`, `change.margins`). The new inputs go at the end of `change.BASE`; `Change.load` reads the earlier
 version with zero weight on them, and its parity file still holds exactly.
 
+## Players who come in together (25 December 2026)
+
+A set's score was the sum of its players' scores, so the law had nothing to say about two players coming in together; a scan of the
+literature on choosing sets put pair terms first. Four forms were fitted to 2018-19 to 2022-23 and scored on 2023-24 against G4
+refitted (1.3390), under the rule of the score's step (`docs/single_entry_law_plan.md`, step 10). The pair inputs are the entry
+law's stay inputs taken between the two who come in (`lift`, `conflict`, `bigs`, `guards`), with and without regime copies, and
+whether the two last left the court at the same second. The rule chose P2, the four with copies: 1.3078, −0.031 [−0.034, −0.029];
+the fifth input added less than 0.001. The gain is all where two or more come in (two −0.046, three or more −0.23).
+`scripts/fit_change.py 2026-12-25_together --against 2026-12-25_margin` stored it, not in service: its 2023-24 score equals the
+experiment's (1.3078), and on 2024-25 it scores 1.3286 against 1.3612, −0.033 [−0.035, −0.030], every group by who left better,
+first exits included (−0.017 [−0.020, −0.013]). Two who share the floor come in together more readily; two of the same spot, and
+two bigs, less readily. The 20 pair weights follow the players' 140 (`change.TOGETHER`); chances are computed over every set.
+
 ## A player's standing, given who is available (22 and 23 December 2026)
 
 The chart conditions on who is available, but it also leans on the team's last game. On 21 December Cameron Boozer came back from an

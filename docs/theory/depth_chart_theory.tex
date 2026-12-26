@@ -47,7 +47,7 @@
 \fancyhf{}
 \fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
 \fancyhead[R]{\small\sffamily\color{muted}Theory}
-\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 22 December 2026}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 25 December 2026}
 \fancyfoot[R]{\small\sffamily\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -60,7 +60,7 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 22 December 2026}
+{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 25 December 2026}
 
 \begin{keypoint}
 A depth chart is not a ranking. The theory describes a roster by three things:
@@ -77,7 +77,8 @@ record can and cannot identify, and how the law of the starting five follows. Th
 Section~\ref{sec:sources}, and is restated here in one notation. A letter in brackets, such as \src{P}, names the source of a statement. Where an
 estimator is this spoke's and not a source's, the text says so. Section~\ref{sec:model} sets the theory against the chart of 20 December 2026.
 Section~\ref{sec:open} tests the inputs the theory suggests, records that five weights from them entered the chart on 20 December 2026, and lists what
-has not been tried.
+has not been tried. Section~\ref{sec:laws} sets the theory against the two laws of substitution fitted since 23 December 2026: who comes in when a starter
+first leaves, and who comes in at any change.
 
 \section{The setting}
 \label{sec:setting}
@@ -376,6 +377,8 @@ Identification, Section~\ref{sec:ident} & Rates enter as logarithms in a softmax
 \bottomrule
 \end{tabularx}
 \end{center}
+\smallnote{The chart is a law of the opening five. The set likelihood, the direction of replacement and the game's state, all unused here, are used by the laws of
+substitution of Section~\ref{sec:laws}.}
 
 \section{What the theory suggests, and a test}
 \label{sec:open}
@@ -563,6 +566,102 @@ size, stint length and starters' share of minutes they lowered it by 0.0013 ($-0
 game, so the habit is the team's and not the coach's.
 \item \textbf{The constants of the start rate in like contexts}: a core of six or ten players (eight in the chart), a fade of 0.95 or none (0.98), a prior
 weight of 0.3 or three games (one). None moved the loss by more than 0.0006. The fade of 0.95 is part of the form chosen.
+\end{itemize}
+
+\section{The theory and the laws of substitution}
+\label{sec:laws}
+Section~\ref{sec:subs} makes substitutions the primitive process. Since 23 December 2026 the spoke fits that process directly, in two laws beside the chart:
+\begin{itemize}
+\item the \textbf{entry law} (\code{2026-12-23_entry}, in service since 23 December 2026): who comes in when starters leave the court for the first time in a
+game, from the players who did not start;
+\item the \textbf{every-change law} (\code{change.py}; its latest version \code{2026-12-25_together}, fitted, not in service): who comes in at any change in
+regulation, from every available player off the court, starters who have left included, less those fouled out or ejected.
+\end{itemize}
+The specification defines them. This section sets them against the theory.
+
+\subsection{The form}
+Both are the set likelihood \eqref{eq:setlik} with a richer score. With the five on the court $C$, the leavers $\Out$, the bench $B$ and the game so far
+$x_t$, each set $I\subseteq B$ of $|\Out|$ players comes in with probability
+\begin{equation}\label{eq:laws}
+\begin{aligned}
+ \Pr(\Inn=I\mid\Out,C,B,x_t)&=\frac{\exp S(I)}{\sum_{I'\subseteq B,\ |I'|=|\Out|}\exp S(I')},\qquad
+ S(I)=\sum_{j\in I}s_j+\sum_{\{j,j'\}\subseteq I}p(j,j'),\\
+ s_j&=\sum_{i\in\Out}\ell(i,j)+\sum_{c\in C\setminus\Out}k(c,j)+o_j+g_j(x_t).
+\end{aligned}
+\end{equation}
+Read against the score of an event \eqref{eq:score}:
+\begin{itemize}
+\item $\ell(i,j)$, the \emph{leave score}, is the replacement $\gamma_{j\to i}$: a weighted sum of five counted inputs from $i$ to $j$ (the subs-in-for rate as a
+logarithm, position match, time apart, how often $j$ plays behind $i$, and the backup edge of Equation~\eqref{eq:three}). It keeps the direction.
+\item $k(c,j)$, the \emph{stay score}, is the complementarity $\kappa(j,c)$ with those who stay: lift, conflict, and two bigs or two guards.
+\item $o_j$ is the entrant's own term $\psi_j$: his minutes at two time scales, how often he starts, and the share of games he plays when available.
+\item $g_j(x_t)$ is the game so far, the $x_t$ of Section~\ref{sec:setting}, in the every-change law only. It covers whether $j$ started and has played, his rest,
+the minutes he is still owed, whether he would swap back for the player who replaced him, how late it is, the start of a period, his fouls, and since
+25 December 2026 the score margin.
+\item $p(j,j')$, the \emph{pair score}, is the complementarity $\kappa$ between two who come in together: the stay score's four inputs taken between them,
+with weights of their own. It is in the every-change law only, since 25 December 2026; with one coming in there is no pair.
+\end{itemize}
+Every term but $g_j$ is counted from games before this one; $g_j$ reads this game only up to the change.
+
+Three choices follow the theory.
+\begin{itemize}
+\item \textbf{Sets, not matchings.} The record does not show who replaced whom (Section~\ref{sec:setting}), and the laws never say. The leave scores add over
+every leaver, and the normalisation runs over every set of $|\Out|$ players of the bench, computed exactly. The chart's counted subs-in-for rate still shares
+an entrant among several leavers by position; the laws do not.
+\item \textbf{Composition, not timing.} As the theory advises (Section~\ref{sec:subs}), the laws take as given that a change happens and who leaves, and model who
+comes in. The leaver's term $\phi_i$ and the size of a change have no counterpart.
+\item \textbf{Identification.} A constant $c_i$ added to every leave score out of $i$ adds $|\Out|\,c_i$ to the score of every candidate set and cancels; so do
+constants on the stay and own scores. Only differences among the bench players of one change count, as Equation~\eqref{eq:ident} says.
+\end{itemize}
+The every-change law also gives every weight a copy for each kind of change: a starter's first exit, the start of a period, only players who did not start
+leaving, and both kinds leaving together. The kind is read from what is known at the change, never from who comes in.
+
+\subsection{What the fits found}
+Each form was chosen on 2023--24, fitted to 2018--19 to 2022--23, then fitted to 2018--19 to 2023--24 and scored once on 2024--25 against pass marks
+fixed before scoring.
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrl@{}}
+\toprule
+2024--25 & Changes & \multicolumn{2}{c}{Log loss} & Change (90\% interval) \\
+& & reference & law & \\
+\midrule
+Entry law, a starter's first exit; reference the subs-in-for rates alone & 6,032 & 1.2367 & 0.9452 & $-0.292$ ($-0.303$ to $-0.280$) \\
+Every-change law, every change; reference one copy of the weights, for first exits & 47,444 & 1.4510 & 1.4119 & $-0.039$ ($-0.042$ to $-0.036$) \\
+The same with the score; reference the same without it & 47,444 & 1.4119 & 1.3612 & $-0.051$ ($-0.055$ to $-0.047$) \\
+The same with pairs who come in together; reference the same without them & 47,444 & 1.3612 & 1.3286 & $-0.033$ ($-0.035$ to $-0.030$) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{itemize}
+\item \textbf{The counted graph carries the first exit.} The entry law's five counted inputs of the pair, with the stay and own scores, cut the loss of the
+subs-in-for rate alone by almost a quarter. At first exits the every-change law, with the game's state, adds little ($-0.003$, $-0.007$ to $+0.001$): early in a
+game the record of earlier games says most of what can be said.
+\item \textbf{The game's state carries the rest.} Later changes depend on the game itself, as the theory's $x_t$ says they should. Fouls lowered the loss
+on every change by 0.021 on 2023--24. The score lowered it by a further 0.050 there, most in fourth quarters decided by more than 15 points ($-0.44$) and
+where a reserve comes in for a reserve ($-0.28$). In a late blowout, players who usually play many minutes are less likely to come in; when starters leave
+in a fourth quarter within six points, other starters are more likely to come in. Which team leads added nothing: the size of the margin matters, not its sign.
+\item \textbf{Complementarity holds among the entrants too.} With the score's step, a set's score was still the sum of its players'. Pair scores among those
+coming in lowered the loss by 0.031 on 2023--24, by 0.046 where two come in and 0.23 where three or more do, and by 0.033 on 2024--25, first exits included
+($-0.017$). Two who share the floor come in together more readily; two of the same spot, and two bigs, less readily, most at a first exit. A unit that left the
+court together added less than 0.001 beyond them.
+\item \textbf{Composition, not timing, downstream as well.} The rotation model simulates whole games, with its own law of when changes happen. With the
+every-change law without the score in its step of who comes in, it lowered the loss of the next five by 0.040 ($-0.043$ to $-0.036$) on the changes of
+2024--25 after 1 February 2025. In complete simulated games of 2024--25 the right players shared the court more often: the share of simulated time on a five
+the team used rose from 0.308 to 0.327. The spread of each player's minutes in a game did not move; the timing of changes, outside these laws, sets it.
+\end{itemize}
+
+\subsection{Not yet used}
+\begin{itemize}
+\item \textbf{Each player's clock}: his usual stint, his usual rest and his usual presence at each time of a game, $\tau_j(t)$ in Equation~\eqref{eq:score}. The
+laws use rest and minutes owed, but with weights shared by all players.
+\item \textbf{A free affinity for every pair}: the leave score is a fitted function of counted inputs, not an $\alpha_{ji}$ of its own for each pair.
+\item \textbf{The matchup} $\mu(j,m)$: nothing of the opponent's five.
+\item \textbf{The second unit as a whole}: the pair scores join two entrants, and the stay scores an entrant and those on court, each a pair at a time;
+nothing scores a five as a whole, such as a log-determinant of its roles.
 \end{itemize}
 
 \section{Sources}

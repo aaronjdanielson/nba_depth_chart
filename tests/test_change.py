@@ -93,6 +93,10 @@ def test_events_by_hand():
     assert [(e.starters_left, e.starters_in, e.k) for e in ev] == [(1, 0, 1), (0, 1, 1), (1, 0, 1), (1, 0, 2), (0, 0, 1)]
     c = E.counted(r.feats, r.roles, r.pairs, CONSTANTS); np.testing.assert_allclose(ev[3].base[:, :len(E.NAMES)], E.inputs(c, [2, 6], [0, 3, 4], [1, 5, 7, 8, 9]), rtol=1e-6)
     assert [e.margin for e in ev] == [-3, -3, -3, -3, 12]
+    # the pair inputs among the bench: the stay inputs between them, the same both ways, nothing on the diagonal
+    b = [1, 5, 7, 8, 9]; want = c.stay[np.ix_(b, b)].copy(); want[range(5), range(5)] = 0
+    np.testing.assert_allclose(ev[3].pairs, want, rtol=1e-6); np.testing.assert_array_equal(ev[3].pairs, ev[3].pairs.swapaxes(0, 1))
+    assert all(e.pairs.shape == (len(e.bench), len(e.bench), len(K.TOGETHER)) for e in ev) and ev[3].pairs.any()
     assert ev[1].base[0, K.BASE.index("swap_back")] == 1 and ev[1].base[1:, K.BASE.index("swap_back")].tolist() == [0, 0, 0, 0]
 
 
@@ -111,42 +115,82 @@ def test_the_game_and_foul_inputs_by_hand():
     p = ev[2]; assert p.base[:, K.BASE.index("ps_played")].tolist() == [1, 0, 0, 0, 0] and p.base[:, K.BASE.index("ps_started")].tolist() == [0] * 5
 
 
+def pair_inputs(rng, n):
+    P = rng.normal(size=(n, n, len(K.TOGETHER))); P = P + P.swapaxes(0, 1); P[range(n), range(n)] = 0
+    return P
+
+
 def test_the_law_by_hand():
     rng = np.random.default_rng(1); law = K.Change(rng.normal(size=len(K.NAMES)), dict(OWN)); base = rng.normal(size=(5, len(K.BASE))); regimes = [True, False, False, True]
-    W = law.weights.reshape(5, len(K.BASE)); w = W[0] + W[1] + W[4]; np.testing.assert_allclose(law.effective(regimes), w, rtol=1e-12)
-    s = base @ w; sets = list(combinations(range(5), 2)); e = np.array([np.exp(s[a] + s[b]) for a, b in sets])
-    want = [sum(e[q] for q, ab in enumerate(sets) if j in ab) / e.sum() for j in range(5)]
-    p = law.chances(base, regimes, 2); np.testing.assert_allclose(p, want, rtol=1e-12); assert abs(p.sum() - 2) < 1e-12
+    assert len(K.NAMES) == 5 * (len(K.BASE) + len(K.TOGETHER)) and K.NAMES[K._NP:K._NP + 4] == K.TOGETHER and K.NAMES[-1] == "both:together:guards"
+    W = law.weights[:K._NP].reshape(5, len(K.BASE)); w = W[0] + W[1] + W[4]; np.testing.assert_allclose(law.effective(regimes), w, rtol=1e-12)
+    V = law.weights[K._NP:].reshape(5, len(K.TOGETHER)); v = V[0] + V[1] + V[4]; np.testing.assert_allclose(law.effective_pairs(regimes), v, rtol=1e-12)
+    s = base @ w; P = pair_inputs(rng, 5)
+    for k in (1, 2, 3):
+        sets = list(combinations(range(5), k)); e = np.array([np.exp(sum(s[a] for a in I) + sum(P[a, b] @ v for a, b in combinations(I, 2))) for I in sets])
+        want = [sum(e[q] for q, I in enumerate(sets) if j in I) / e.sum() for j in range(5)]
+        p = law.chances(base, regimes, k, P); np.testing.assert_allclose(p, want, rtol=1e-12); assert abs(p.sum() - k) < 1e-12
+        Z, ps = law.set_chances(base, regimes, k, P); np.testing.assert_allclose(ps, e / e.sum(), rtol=1e-12)
+    # without pair inputs, no pair terms
+    sets = list(combinations(range(5), 2)); e = np.array([np.exp(s[a] + s[b]) for a, b in sets])
+    np.testing.assert_allclose(law.chances(base, regimes, 2), [sum(e[q] for q, ab in enumerate(sets) if j in ab) / e.sum() for j in range(5)], rtol=1e-12)
     ev = K.Event("g", 1, 2025, 5, np.arange(5), base.astype(np.float32), np.array([0, 1, 1, 0, 0], bool), np.array(regimes), 1, 0, 2)
-    np.testing.assert_allclose(ev.x() @ law.weights, base.astype(np.float32) @ w, rtol=1e-5)
+    np.testing.assert_allclose(ev.x() @ law.weights[:K._NP], base.astype(np.float32) @ w, rtol=1e-5)
+
+
+def test_the_pairs_of_each_set():
+    rng = np.random.default_rng(4); P = pair_inputs(rng, 6); Z = E.subsets(6, 3)
+    want = [sum(P[a, b] for a, b in combinations(np.flatnonzero(z), 2)) for z in Z]
+    np.testing.assert_allclose(K.together(Z, P), want, rtol=1e-12); np.testing.assert_allclose(K.together(Z, np.stack([P, 2 * P]))[1], 2 * np.array(want), rtol=1e-12)
 
 
 def events(rng, n=300):
     out = []
     for q in range(n):
         b = int(rng.integers(3, 8)); k = int(rng.integers(1, 3)); y = np.zeros(b, bool); y[rng.choice(b, k, replace=False)] = True
-        out.append(K.Event(f"g{q}", 1, 2024, 5, np.arange(b), rng.normal(size=(b, len(K.BASE))).astype(np.float32), y, rng.random(4) < 0.3, 1, 0, k))
+        out.append(K.Event(f"g{q}", 1, 2024, 5, np.arange(b), rng.normal(size=(b, len(K.BASE))).astype(np.float32), y, rng.random(4) < 0.3, 1, 0, k, 0,
+                           pair_inputs(rng, b).astype(np.float32)))
     return out
 
 
 def test_the_gradient_and_the_fit():
-    rng = np.random.default_rng(2); ev = events(rng); G = [(Z, X, y) for Z, X, y, _ in K._groups(ev)]; ridge = K.ridge_vector(); w = rng.normal(size=len(K.NAMES)) * 0.1
-    f, g = E._objective(w, G, len(ev), ridge); h = 1e-6
-    num = [(E._objective(w + h * e, G, len(ev), ridge)[0] - E._objective(w - h * e, G, len(ev), ridge)[0]) / (2 * h) for e in np.eye(len(w))]
+    rng = np.random.default_rng(2); ev = events(rng); G = [g[:5] for g in K._groups(ev)]; ridge = K.ridge_vector(); w = rng.normal(size=len(K.NAMES)) * 0.1
+    assert ridge[K.NAMES.index("together:lift")] == K.RIDGE[0] and ridge[K.NAMES.index("ps:together:lift")] == K.RIDGE[1] and ridge[K.NAMES.index("ps:lift")] == K.RIDGE[1]
+    f, g = K._objective(w, G, len(ev), ridge); h = 1e-6
+    num = [(K._objective(w + h * e, G, len(ev), ridge)[0] - K._objective(w - h * e, G, len(ev), ridge)[0]) / (2 * h) for e in np.eye(len(w))]
     np.testing.assert_allclose(g, num, rtol=1e-4, atol=1e-7)
-    law = K.fit(ev); assert law.report["converged"] and np.abs(E._objective(law.weights, G, len(ev), ridge)[1]).max() < 5e-5     # 140 weights, made-up events
+    # with no pair weights, the entry law's objective (sets scored by their players alone)
+    w0 = np.r_[w[:K._NP], np.zeros(len(K.NAMES) - K._NP)]; f0, g0 = K._objective(w0, G, len(ev), ridge)
+    fe, ge = E._objective(w0[:K._NP], [(Z, X, y) for Z, X, _, _, y in G], len(ev), ridge[:K._NP]); assert abs(f0 - fe) < 1e-12
+    np.testing.assert_allclose(g0[:K._NP], ge, rtol=1e-10, atol=1e-14)
+    law = K.fit(ev); assert law.report["converged"] and np.abs(K._objective(law.weights, G, len(ev), ridge)[1]).max() < 5e-5     # 160 weights, made-up events
     s = K.score(law, ev); assert abs(s["loss"].mean() + 0.5 * law.weights @ (ridge * law.weights) - law.report["mean_loss"]) < 1e-6
-    one = [law.chances(e.base, e.regimes, e.k) for e in ev[:20]]
-    np.testing.assert_allclose([-np.log(np.prod(p[e.came_in])) for p, e in zip(one, ev[:20]) if e.k == 1], [x for x, e in zip(s["loss"][:20], ev[:20]) if e.k == 1], rtol=1e-4)
+    for e, x in zip(ev[:40], s["loss"][:40]):                  # the loss is that of the set that came in, pairs counted
+        Z, p = law.set_chances(e.base, e.regimes, e.k, e.pairs); assert abs(-np.log(p[(Z == e.came_in).all(1)][0]) - x) < 1e-4
 
 
 def test_save_and_load(tmp_path):
     law = K.Change(np.arange(len(K.NAMES)) / 7.0, dict(OWN), True, dict(n_events=3)); law.save(tmp_path / "change.json"); back = K.Change.load(tmp_path / "change.json")
     np.testing.assert_array_equal(back.weights, law.weights); assert back.constants == OWN and back.dnp_reason_out and back.report == dict(n_events=3)
-    d = json.loads((tmp_path / "change.json").read_text()); d["weights"] = {("x" if n == "both:fouls6" else n): v for n, v in d["weights"].items()}
-    (tmp_path / "renamed.json").write_text(json.dumps(d))
+    for old in ("both:fouls6", "together:bigs", "first:together:lift"):
+        d = json.loads((tmp_path / "change.json").read_text()); d["weights"] = {("x" if n == old else n): v for n, v in d["weights"].items()}
+        (tmp_path / "renamed.json").write_text(json.dumps(d))
+        with pytest.raises(ValueError, match="not this code's"):
+            K.Change.load(tmp_path / "renamed.json")
+
+
+def test_a_version_fitted_before_the_pair_inputs(tmp_path):
+    """Its names are this code's but the pairs': it loads with zero weight on them, its chances unchanged."""
+    rng = np.random.default_rng(5); names = K.NAMES[:K._NP]; w = rng.normal(size=len(names))
+    (tmp_path / "old.json").write_text(json.dumps(dict(weights=dict(zip(names, w.tolist())), constants=dict(OWN, dnp_reason_out=True))))
+    law = K.Change.load(tmp_path / "old.json"); np.testing.assert_array_equal(law.weights[:K._NP], w); assert not law.weights[K._NP:].any()
+    base = rng.normal(size=(6, len(K.BASE))); P = pair_inputs(rng, 6)
+    np.testing.assert_allclose(law.chances(base, [False, True, False, False], 3, P), law.chances(base, [False, True, False, False], 3), rtol=1e-12)
+    # the pairs' names out of order: refused
+    d = dict(zip(names + K.NAMES[K._NP:][::-1], np.zeros(len(K.NAMES)).tolist()))
+    (tmp_path / "bad.json").write_text(json.dumps(dict(weights=d, constants=dict(OWN, dnp_reason_out=True))))
     with pytest.raises(ValueError, match="not this code's"):
-        K.Change.load(tmp_path / "renamed.json")
+        K.Change.load(tmp_path / "bad.json")
 
 
 def test_a_version_fitted_before_the_score_inputs(tmp_path):
@@ -154,7 +198,7 @@ def test_a_version_fitted_before_the_score_inputs(tmp_path):
     old = K.BASE[:len(K.BASE) - len(K.MARGIN)]; names = old + [f"{r}:{n}" for r in K.REGIMES for n in old]
     rng = np.random.default_rng(3); w = rng.normal(size=len(names))
     (tmp_path / "old.json").write_text(json.dumps(dict(weights=dict(zip(names, w.tolist())), constants=dict(OWN, dnp_reason_out=True))))
-    law = K.Change.load(tmp_path / "old.json"); W = law.weights.reshape(1 + len(K.REGIMES), len(K.BASE))
+    law = K.Change.load(tmp_path / "old.json"); W = law.weights[:K._NP].reshape(1 + len(K.REGIMES), len(K.BASE)); assert not law.weights[K._NP:].any()
     np.testing.assert_array_equal(W[:, :len(old)].ravel(), w); assert not W[:, len(old):].any()
     base = rng.normal(size=(6, len(K.BASE))); regimes = [False, False, True, False]
     s = base[:, :len(old)] @ (np.r_[1.0, np.asarray(regimes, float)] @ w.reshape(1 + len(K.REGIMES), len(old)))

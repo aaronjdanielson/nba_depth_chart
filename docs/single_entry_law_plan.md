@@ -1,4 +1,4 @@
-# From two entry laws to one: a plan (24 December 2026)
+# From two entry laws to one: a plan (24 December 2026; updated 25 December)
 
 Aaron John Danielson, Portal Pivot Machine Learning
 
@@ -8,12 +8,15 @@ Two laws answer "who comes in when players go out":
 
 - **The law in service** (`2026-12-23_entry`) covers only a starter's first exit in a game. The bench is the
   non-starters, and its 13 inputs are counted before the game.
-- **The every-change law** (an experiment, not in the package) covers every regulation change: re-entries,
+- **The every-change law** (`change.py`, stored, not in service) covers every regulation change: re-entries,
   bench for bench, and period starts.
-  - The bench is every available player off the court.
+  - The bench is every available player off the court, less those fouled out or ejected.
   - Its inputs are the same 13, plus the game's state at that second (started, played, rest, minutes left of the
-    player's usual, swapping back, how late it is, period start).
-  - Every weight is allowed to differ when one of the leavers is a starter leaving for the first time.
+    player's usual, swapping back, how late it is, period start), fouls, and the score margin.
+  - Every weight has a copy for each kind of change: first exits, period starts, bench only, and both.
+  - Versions: `2026-12-24_every_change` (BB, step 8), then `2026-12-25_margin` (G4, with the score, step 9), then
+    `2026-12-25_together` (P2, with pairs who come in together, step 10).
+  - The text below "Where we are" keeps the record as it was on 24 December; the steps carry what followed.
 - **For now we keep both:** the law in service for first exits, the every-change law for every other change.
 
 On 2023-24, fitted to 2018-19 .. 2022-23 (`experiments` record to follow):
@@ -157,7 +160,8 @@ fail it. Who left is known at the change.
 
    By who came in (not a gate), BB is worse in two kinds: bench for bench, +0.027 [+0.015, +0.039] (2,946
    changes, 15% of sets right), and starter for starter, +0.020 [+0.013, +0.027]. Both are re-entries late in a
-   game, where the score margin, not yet an input, is the likeliest missing force (step 6).
+   game, where the score margin, not yet an input, is the likeliest missing force (step 6). With the score (step 9),
+   bench for bench improves by −0.28 on 2023-24.
 3. **Regimes from what is known at the change, never from who came in.**
    - The first-exit indicator.
    - The period, and seconds into it.
@@ -174,8 +178,8 @@ fail it. Who left is known at the change.
    - The second unit's bond: coupling between the entrant and the reserves on court, taken from the margin-free
      coupling of the attraction–repulsion plan (3.1), not plain lift.
    - The leavers' usual stint end.
-6. **Game state from the hub** (score margin, personal fouls; play-by-play has both). Only if steps 1–5 leave the
-   gap open, because it needs a new read declared in `hub.py` and `spoke.toml`.
+6. **Game state from the hub** (score margin, personal fouls; play-by-play has both). Done: fouls in step 6a, the
+   score in step 9, both read through `hub.py` from the play-by-play files `spoke.toml` names.
    - Foul trouble and blowouts both change who comes in.
    - Rest in a blowout is player-specific: a protected star rests, others may keep playing.
 7. **Fills inside the law.** The comparison of 24 December, no split minus today's split by position (positive
@@ -221,6 +225,23 @@ fail it. Who left is known at the change.
      −0.051 [−0.055, −0.047]; first exits −0.0002 [−0.0006, +0.0002]; bench only −0.055, both −0.197, later −0.036, period starts −0.033.
    - Built (the user's go-ahead): `MARGIN` at the end of `change.BASE`, `hub.scores`, `change.margins`; `Change.load` reads the
      earlier version with zero weight on the score.
+10. **Players who come in together (the user, 25 December, from a scan of the literature). Done, kept: `2026-12-25_together`.**
+   A set's score was the sum of its players' scores, so nothing was scored between two who come in together.
+   - Pair inputs: the stay inputs between the two, counted before the game and the same both ways (`lift`, `conflict`, `bigs`,
+     `guards`); and `left_together`, read from the game: both last left the court at the same second.
+   - Forms: P0 (G4 refitted, 1.3390), P1 (the four, shared weights), P2 (P1 with regime copies), P3 (P2 + `left_together`).
+   - Rule, fixed before scoring: as in step 9, against P0.
+   - 2023-24: P1 1.3092, P2 1.3078 (−0.031 [−0.034, −0.029]), P3 1.3074; all pass; P2 chosen (P3 within 0.001); first exits
+     −0.015 [−0.019, −0.010]. By number in: one −0.0004 (no pair), two −0.046, three or more −0.23. By who came in: bench for
+     bench −0.10, mixed −0.079, starter for starter −0.019. Fourth quarter, 7 to 15 points: −0.076, the band G4 left worse.
+   - Confirmed on 2024-25 (rule written down before the fit: interval below zero, first exits ≤ +0.002): 1.3286 against G4's
+     1.3612, −0.033 [−0.035, −0.030]; first exits −0.017 [−0.020, −0.013]; later −0.025, bench only −0.013, both −0.137,
+     period starts −0.037.
+   - The pairs' weights: two who share the floor come in together more readily (except at first exits); two of the same spot, and
+     two bigs, less readily, most at first exits.
+   - Built (the user's go-ahead): `change.TOGETHER`, 20 weights after the players' 140; chances over every set (`set_chances`);
+     `Change.load` reads earlier versions with zero pair weights, and their parity files still hold exactly. The parity file
+     lists each change's nonzero pair inputs.
 
 ## Terms
 
@@ -262,6 +283,14 @@ The game's state at the change (the every-change law only, not in service):
 | close fourth quarter, starter | `close_q4_started` | started, in the fourth quarter with the margin within 6 |
 | fouled out | (off the bench) | six fouls or ejected: cannot come in |
 
+Between two bench players who come in together (`2026-12-25_together`), counted before the game, the same both ways:
+
+| term | code names | what it measures |
+|---|---|---|
+| two who share the floor | `together:lift` | the two have been on the floor together more than their minutes alone would give (`lift` between them) |
+| two of the same spot | `together:conflict` | close positions, and seldom on the floor together (`conflict` between them) |
+| two bigs, two guards | `together:bigs`, `together:guards` | both are bigs, or both guards |
+
 ## What it changes for the rotation model
 
 The law in service is read through tables computed before the game: `history_replacements` gives each pair's
@@ -285,6 +314,22 @@ Two edges for the specification:
 - When a team is depleted, its simulator readmits a fouled-out player, whom our bench would exclude. That happens
   only at forced changes, where it keeps its uncorrected law.
 
+With the score (`2026-12-25_margin`, 25 December):
+- That session computes the margin before each change itself: from the observed play-by-play when it measures
+  observed changes, and from each simulated game's own margin path in simulation.
+- `gap_late_minutes` needs each player's `minutes_long_48` before the game. `entries` has it for the next game;
+  for past games, `history_own` would need it as a new column.
+- Its copy of the law's loader expects the foul inputs last, so it refuses the new version until it changes.
+- Its user decided to measure G4 against BB. Trial tables for 2024-25 under each version's weights are in this
+  session's scratch area, not stored and not declared.
+
+With pairs (`2026-12-25_together`, 25 December):
+- A set's score adds a term for each pair in it, so the chance of each player can no longer be read from the players' scores
+  alone (the shortcut through elementary symmetric polynomials holds only without pairs). Chances need every set of the bench
+  enumerated: at most C(13, 5) = 1,287 sets.
+- Each pair's term is a pregame score per block, like `stay_score`: the trial table for 2024-25 adds `together_score_<block>`
+  to `history_replacements`.
+
 That changes the interface. Before building, agree it with the rotation model's session, and declare any new
 file or column with the hub. Until then the pregame tables stay as they are.
 
@@ -296,3 +341,5 @@ file or column with the hub. Until then the pregame tables stay as they are.
 | 3–5 | a day: new counts in the experiment's walk |
 | 6 | a hub read and the hub's declaration |
 | 8 | half a day, plus coordination with the rotation model |
+| 9 | five fits of 1.5 hours in parallel, then a stored fit of 1.5 hours |
+| 10 | a walk of the events with pair inputs, four fits of 20 minutes, then a stored fit of an hour |

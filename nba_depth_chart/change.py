@@ -4,7 +4,8 @@ At every regulation change with five on court before and after and as many comin
 court C and a set In of |Out| players comes in from the bench B: every available player off the court, starters who have left
 included, less those disqualified (six personal fouls, or ejected, before the change). Over every set I of |Out| players of B,
 
-    P(In = I | Out, C, B, the game so far) = exp(sum_{j in I} s_j) / sum over sets I' of |Out| players of B of exp(sum_{j in I'} s_j)
+    P(In = I | Out, C, B, the game so far) = exp(S(I)) / sum over sets I' of |Out| players of B of exp(S(I'))
+    S(I) = sum_{j in I} s_j  +  sum_{j < j' in I} q_{jj'} . (v + sum_{r : the change is of regime r} v_r)
     s_j = x_j . (w + sum_{r : the change is of regime r} w_r)
 
 x_j is player j's 28 inputs (``BASE``): the entry law's 13 counted before the game (``entry.inputs``), 8 of the game so far (``GAME``),
@@ -43,11 +44,21 @@ at the change's own second may follow it), g = min(|m|, 30) / 10 and late = t / 
 
 Which team leads was tried and added nothing (docs/single_entry_law_plan.md).
 
+q_{jj'} are the inputs of a pair of bench players who come in together (``TOGETHER``): the entry law's stay inputs between them, counted
+before the game (``entry.counted(...).stay``, the same both ways),
+
+    lift      j and j' on court together more than their minutes alone would give
+    conflict  together less than that
+    bigs      both are bigs;  guards: both are guards
+
+with shared weights v and a copy v_r for each regime, as for s_j. With one coming in there is no pair and the law is as before. Whether
+two left the court at the same second was tried as a fifth pair input and added little (docs/single_entry_law_plan.md).
+
 Fitted by exact penalised maximum likelihood over every set that could have come in, from zero, with a ridge of ``RIDGE[0]`` on the
-shared weights and ``RIDGE[1]`` on the copies. The bench (disqualified players counted) is at most ``entry.MAX_BENCH``; a change in
+shared weights (of players and of pairs) and ``RIDGE[1]`` on the copies. The bench (disqualified players counted) is at most ``entry.MAX_BENCH``; a change in
 which a disqualified player came in is left out. New inputs go at the end of ``BASE``; ``Change.load`` gives a version fitted before
-some of them (its names a leading part of ``BASE``, each with its copies) zero weight on those it lacks, which changes none of its
-chances, and refuses any other names."""
+some of them (its names a leading part of ``BASE``, each with its copies) zero weight on those it lacks, and a version fitted before the
+pair inputs zero weight on them, which changes none of its chances; it refuses any other names."""
 from __future__ import annotations
 
 import json
@@ -70,7 +81,9 @@ FOUL = ["fouls6", "foul_trouble", "five_fouls"]
 MARGIN = ["gap_started", "gap_late_started", "gap_late_minutes", "close_q4_started"]
 BASE = E.NAMES + GAME + FOUL + MARGIN
 REGIMES = ["first", "ps", "bench", "both"]
-NAMES = BASE + [f"{r}:{n}" for r in REGIMES for n in BASE]
+TOGETHER = ["together:lift", "together:conflict", "together:bigs", "together:guards"]     # of a pair coming in: entry.counted(...).stay
+NAMES = BASE + [f"{r}:{n}" for r in REGIMES for n in BASE] + TOGETHER + [f"{r}:{n}" for r in REGIMES for n in TOGETHER]
+_NP = len(BASE) * (1 + len(REGIMES))           # where the pairs' weights begin
 RIDGE = (1e-3, 1e-5)                            # on the shared weights, on the regimes' copies
 SOLVER_OPTIONS = dict(maxiter=1000)
 DISQUALIFIED = 6                                # personal fouls
@@ -157,9 +170,10 @@ class Event:
     regimes: np.ndarray                         # (len(REGIMES),) bool
     starters_left: int; starters_in: int; k: int
     margin: int = 0                             # the team's score less the other's (``margin``)
+    pairs: np.ndarray | None = None             # (n, n, len(TOGETHER)) float32: the pair inputs among the bench, zero on the diagonal
 
     def x(self) -> np.ndarray:
-        """(n, len(NAMES)): the inputs, then a copy for each regime, zero where the change is not of it."""
+        """(n, len(BASE) * (1 + len(REGIMES))): the inputs, then a copy for each regime, zero where the change is not of it."""
         return np.concatenate([self.base] + [self.base * np.float32(r) for r in self.regimes], axis=1)
 
     @property
@@ -207,45 +221,87 @@ def game_events(row, game, const: dict, fouls_: dict, ejected: dict, scores: dic
             x = np.concatenate([x, g, f, margin_inputs(st, x[:, _ML], mg, int(t))], axis=1).astype(np.float32)
             sl, k = int((left & started).sum()), int(left.sum())
             regimes = np.array([bool(first.any()) and not ps, ps, not ps and sl == 0, not ps and 0 < sl < k])
-            keep = ~disq
-            out.append(Event(row.game_id, row.team_id, row.season, int(t), game.members[b][keep].astype(np.int64), x[keep], came[b][keep], regimes,
-                             sl, int((came & started).sum()), k, mg))
+            keep = b[~disq]; P = c.stay[np.ix_(keep, keep)].astype(np.float32); P[np.arange(len(keep)), np.arange(len(keep))] = 0.0
+            out.append(Event(row.game_id, row.team_id, row.season, int(t), game.members[keep].astype(np.int64), x[~disq], came[keep], regimes,
+                             sl, int((came & started).sum()), k, mg, P))
         last_out[left] = t; last_in[came] = t; gone |= left & started                 # the game's state after this second
     return out
 
 
+def together(Z: np.ndarray, pairs: np.ndarray) -> np.ndarray:
+    """(..., sets, len(TOGETHER)): for each set (a row of Z, over n players), the pair inputs ``pairs`` (..., n, n, len(TOGETHER)),
+    the same both ways, added over the set's pairs."""
+    a, b = np.triu_indices(Z.shape[1], 1)
+    return np.einsum("cp,...pf->...cf", (Z[:, a] * Z[:, b]).astype(pairs.dtype), pairs[..., a, b, :])
+
+
 def _groups(events: list[Event]):
-    """(every set that could have come in, inputs, the set that did, the events' places) for each bench length and number in."""
+    """For each bench length n and number in k: (every set that could have come in, the inputs (E, n, _NP), the pair inputs added
+    over each set (E, sets, len(TOGETHER)) or None when k is 1, the regimes with a leading 1 (E, 1 + len(REGIMES)), the set that
+    came in, the events' places)."""
     by: dict = {}
     for q, e in enumerate(events):
         by.setdefault((len(e.came_in), int(e.came_in.sum())), []).append(q)
     out = []
     for (n, k), qs in sorted(by.items()):
-        at = {s: i for i, s in enumerate(combinations(range(n), k))}
-        out.append((E.subsets(n, k), np.stack([events[q].x() for q in qs]), np.array([at[tuple(np.flatnonzero(events[q].came_in).tolist())] for q in qs]), np.array(qs)))
+        at = {s: i for i, s in enumerate(combinations(range(n), k))}; Z = E.subsets(n, k); es = [events[q] for q in qs]
+        Q = together(Z, np.stack([e.pairs if e.pairs is not None else np.zeros((n, n, len(TOGETHER)), np.float32) for e in es])) if k > 1 else None
+        R = np.stack([np.r_[1.0, e.regimes.astype(float)] for e in es])
+        out.append((Z, np.stack([e.x() for e in es]), Q, R, np.array([at[tuple(np.flatnonzero(e.came_in).tolist())] for e in es]), np.array(qs)))
     return out
 
 
+def _utilities(theta: np.ndarray, Z, X, Q, R) -> np.ndarray:
+    u = (X @ theta[:_NP]) @ Z.T
+    return u if Q is None else u + np.einsum("ecf,ef->ec", Q, R @ theta[_NP:].reshape(1 + len(REGIMES), len(TOGETHER)))
+
+
+def _objective(theta: np.ndarray, groups, n: int, ridge: np.ndarray) -> tuple[float, np.ndarray]:
+    """The mean log loss of the sets that came in, plus the ridge, and its gradient."""
+    f, g = 0.0, np.zeros_like(theta)
+    for Z, X, Q, R, y in groups:
+        u = _utilities(theta, Z, X, Q, R); lz = np.logaddexp.reduce(u, axis=1); G = np.exp(u - lz[:, None]); i = np.arange(len(y))
+        f += float((lz - u[i, y]).sum()); G[i, y] -= 1.0; g[:_NP] += np.einsum("en,end->d", G @ Z, X)
+        if Q is not None:
+            g[_NP:] += (R.T @ np.einsum("ecf,ec->ef", Q, G)).ravel()
+    return f / n + 0.5 * (ridge * theta) @ theta, g / n + ridge * theta
+
+
 def ridge_vector(ridge=RIDGE) -> np.ndarray:
-    return np.where([":" in n for n in NAMES], ridge[1], ridge[0])
+    """``ridge[1]`` on the regimes' copies, ``ridge[0]`` on the shared weights of players and of pairs."""
+    return np.where([n.split(":")[0] in REGIMES for n in NAMES], ridge[1], ridge[0])
 
 
 @dataclass
 class Change:
-    weights: np.ndarray                         # (len(NAMES),): the shared weights, then each regime's copy
+    weights: np.ndarray                         # (len(NAMES),): the players' shared weights, each regime's copy, then the same for pairs
     constants: dict = field(default_factory=lambda: dict(CONSTANTS))     # the numbers of the walk the inputs were counted with (the chart's)
     dnp_reason_out: bool = True                 # who was available, as the chart's walk had it (``Chart.dnp_reason_out``)
     report: dict = field(default_factory=dict)
 
     def effective(self, regimes) -> np.ndarray:
         """(len(BASE),) the weights at a change of these regimes: the shared weights plus each copy that applies."""
-        W = self.weights.reshape(1 + len(REGIMES), len(BASE))
+        W = self.weights[:_NP].reshape(1 + len(REGIMES), len(BASE))
         return W[0] + np.asarray(regimes, dtype=float) @ W[1:]
 
-    def chances(self, base: np.ndarray, regimes, k: int) -> np.ndarray:
-        """(n,) the chance each of a bench of n players with inputs ``base`` (n, len(BASE)) is among the k who come in."""
+    def effective_pairs(self, regimes) -> np.ndarray:
+        """(len(TOGETHER),) the pairs' weights at a change of these regimes."""
+        V = self.weights[_NP:].reshape(1 + len(REGIMES), len(TOGETHER))
+        return V[0] + np.asarray(regimes, dtype=float) @ V[1:]
+
+    def set_chances(self, base: np.ndarray, regimes, k: int, pairs: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """(every set of k of a bench of n players (sets, n), the chance of each): inputs ``base`` (n, len(BASE)), pair inputs ``pairs``
+        (n, n, len(TOGETHER)), none for no pair terms."""
         Z = E.subsets(len(base), k); u = Z @ (np.asarray(base, dtype=np.float64) @ self.effective(regimes))
-        return np.exp(u - np.logaddexp.reduce(u)) @ Z
+        if pairs is not None and k > 1:
+            u = u + together(Z, np.asarray(pairs, dtype=np.float64)) @ self.effective_pairs(regimes)
+        return Z, np.exp(u - np.logaddexp.reduce(u))
+
+    def chances(self, base: np.ndarray, regimes, k: int, pairs: np.ndarray | None = None) -> np.ndarray:
+        """(n,) the chance each of a bench of n players with inputs ``base`` (n, len(BASE)) and pair inputs ``pairs`` is among the k
+        who come in."""
+        Z, p = self.set_chances(base, regimes, k, pairs)
+        return p @ Z
 
     def save(self, path: Path) -> None:
         d = dict(weights=dict(zip(NAMES, self.weights.tolist())), constants={**self.constants, "dnp_reason_out": bool(self.dnp_reason_out)}, report=self.report)
@@ -253,23 +309,25 @@ class Change:
 
     @staticmethod
     def load(path: Path) -> "Change":
-        """Refuses weights whose names are not this code's, or those of a version fitted before the last inputs of ``BASE`` (to which
-        it gives zero weight on the inputs it lacks), and numbers this code cannot walk with (``chart.own_constants``)."""
+        """Refuses weights whose names are not this code's, or those of a version fitted before the last inputs of ``BASE`` or before
+        the pair inputs (to which it gives zero weight on the inputs it lacks), and numbers this code cannot walk with
+        (``chart.own_constants``)."""
         from nba_depth_chart.chart import own_constants
-        d = json.loads(Path(path).read_text()); names = list(d["weights"]); base = [n for n in names if ":" not in n]
-        if base != BASE[:len(base)] or names != base + [f"{r}:{n}" for r in REGIMES for n in base]:
+        d = json.loads(Path(path).read_text()); names = list(d["weights"]); vals = np.array(list(d["weights"].values()), dtype=np.float64)
+        pair_names = NAMES[_NP:]; m = len(names) - len(pair_names) if names[-len(pair_names):] == pair_names else len(names)
+        base = [n for n in names[:m] if ":" not in n]
+        if base != BASE[:len(base)] or names[:m] != base + [f"{r}:{n}" for r in REGIMES for n in base]:
             raise ValueError(f"{path}: inputs {names} are not this code's {NAMES}, nor those of a version fitted before its last inputs")
-        W = np.zeros((1 + len(REGIMES), len(BASE)))
-        W[:, :len(base)] = np.array(list(d["weights"].values()), dtype=np.float64).reshape(1 + len(REGIMES), len(base))
+        W = np.zeros((1 + len(REGIMES), len(BASE))); W[:, :len(base)] = vals[:m].reshape(1 + len(REGIMES), len(base))
         constants, rule = own_constants(path, d.get("constants", {}))
-        return Change(W.ravel(), constants, rule, d.get("report", {}))
+        return Change(np.concatenate([W.ravel(), vals[m:] if m < len(names) else np.zeros(len(pair_names))]), constants, rule, d.get("report", {}))
 
 
 def fit(events: list[Event], ridge=RIDGE, constants: dict | None = None, dnp_reason_out: bool = True) -> Change:
     """Exact penalised maximum likelihood from zero. ``constants``, ``dnp_reason_out``: those of the walk the events come from."""
     from scipy.optimize import minimize
-    gs = [(Z, X, y) for Z, X, y, _ in _groups(events)]
-    res = minimize(E._objective, np.zeros(len(NAMES)), args=(gs, len(events), ridge_vector(ridge)), jac=True, method=E.SOLVER, options=SOLVER_OPTIONS)
+    gs = [(Z, X, Q, R, y) for Z, X, Q, R, y, _ in _groups(events)]
+    res = minimize(_objective, np.zeros(len(NAMES)), args=(gs, len(events), ridge_vector(ridge)), jac=True, method=E.SOLVER, options=SOLVER_OPTIONS)
     report = dict(n_events=len(events), mean_loss=float(res.fun), converged=bool(res.success), steps=int(res.nit), ridge=list(ridge))
     return Change(res.x, dict(CONSTANTS if constants is None else constants), dnp_reason_out, report)
 
@@ -277,7 +335,7 @@ def fit(events: list[Event], ridge=RIDGE, constants: dict | None = None, dnp_rea
 def score(law: Change, events: list[Event]) -> dict[str, np.ndarray]:
     """Per event: the log loss of the set that came in, and whether it was the most likely set."""
     loss, right = np.zeros(len(events)), np.zeros(len(events), bool)
-    for Z, X, y, qs in _groups(events):
-        u = (X @ law.weights) @ Z.T; lz = np.logaddexp.reduce(u, axis=1); i = np.arange(len(y))
+    for Z, X, Q, R, y, qs in _groups(events):
+        u = _utilities(law.weights, Z, X, Q, R); lz = np.logaddexp.reduce(u, axis=1); i = np.arange(len(y))
         loss[qs] = lz - u[i, y]; right[qs] = u.argmax(1) == y
     return dict(loss=loss, right=right)

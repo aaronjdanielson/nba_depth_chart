@@ -4,7 +4,7 @@
 The events are counted by the walk of the chart named (default: the chart in service), with its numbers and its rule of who was
 available, and the personal fouls and the score of the hub's play-by-play. Fitted twice: to 2018-19 .. 2022-23 and scored on 2023-24, where the
 form was chosen; and to 2018-19 .. 2023-24 and scored on 2024-25, the confirmation. The second fit is the one stored, with a parity
-file: changes of 2024-25 with each bench player's inputs and chance, for a reader to recompute. Later seasons are not read. A version
+file: changes of 2024-25 with each bench player's inputs and chance and the pair inputs, for a reader to recompute. Later seasons are not read. A version
 is never overwritten; no script puts one in service yet (its pregame tables must first be agreed and declared with the hub).
 --against: a stored version (fitted to the same seasons) scored on the same changes of 2024-25, and the difference per change, with a
 90% interval from resampling games, overall and by who left."""
@@ -50,10 +50,12 @@ def against(law, old, events) -> dict:
 def parity(law, events, n=PARITY, seed=0) -> list[dict]:
     pick = sorted(np.random.default_rng(seed).choice(len(events), size=min(n, len(events)), replace=False).tolist()); out = []
     for q in pick:
-        e = events[q]; p = law.chances(e.base, e.regimes, e.k)
+        e = events[q]; p = law.chances(e.base, e.regimes, e.k, e.pairs); a, b = np.triu_indices(len(e.bench), 1)
         out.append(dict(game_id=e.game_id, team_id=int(e.team_id), t=e.t, k=e.k, regimes=[r for r, x in zip(K.REGIMES, e.regimes) if x],
                         bench=[dict(player_id=int(b), inputs=dict(zip(K.BASE, x.astype(float).tolist())), came_in=bool(c), chance=float(pc))
-                               for b, x, c, pc in zip(e.bench, e.base, e.came_in, p)]))
+                               for b, x, c, pc in zip(e.bench, e.base, e.came_in, p)],
+                        pairs=[dict(player_ids=[int(e.bench[i]), int(e.bench[j])], inputs=dict(zip(K.TOGETHER, e.pairs[i, j].astype(float).tolist())))
+                               for i, j in zip(a, b) if e.pairs[i, j].any()]))
     return out
 
 
@@ -77,8 +79,8 @@ def main() -> int:
         scores[f"{SPLITS[-1][0]}, less {a.against}"] = against(law, old, te); print(json.dumps(scores[f"{SPLITS[-1][0]}, less {a.against}"]), flush=True)
     law.report.update(chart=name, fitted_to=SPLITS[-1][3], left_out=dict(left_out))
     to.mkdir(parents=True); law.save(to / "change.json")
-    (to / "parity.json").write_text(json.dumps(dict(about="changes of 2024-25: each bench player's inputs (change.BASE), the regimes of the change and the chance "
-                                                          "under change.json; chances add up to k", changes=parity(law, te)), indent=1))
+    (to / "parity.json").write_text(json.dumps(dict(about="changes of 2024-25: each bench player's inputs (change.BASE), the pair inputs (change.TOGETHER, "
+                                                          "pairs not listed are zero), the regimes of the change and the chance under change.json; chances add up to k", changes=parity(law, te)), indent=1))
     weights = version_dir(name) / "chart.json"
     provenance.write(to, spoke="nba_depth_chart", output="change", version=a.version, scores=scores, settings=law.report,
                      inputs=inputs.described() + inputs.described_actions() + [dict(name=f"artifacts/chart/{name}/chart.json", sha256=provenance.file_sha256(weights))])

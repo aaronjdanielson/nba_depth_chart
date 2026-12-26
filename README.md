@@ -47,8 +47,8 @@ entry law's three tables to the hub's handoff folder, about 187 MB a build.
 The entry law (`entry.py`, `2026-12-23_entry`, in service since 23 December 2026) says who comes in when starters leave the court.
 On 2024-25 its log loss is 0.945 against 1.237 for the fill rates alone (−0.292, 90% interval −0.303 to −0.280). `entries` holds
 its chances before each team's next game, and `history_replacements` and `history_own` its scores before every played game.
-The every-change law (`change.py`, `2026-12-25_margin`, fitted, not in service) covers every change, with game state, fouls and
-the score; `docs/single_entry_law_plan.md` records it, and builds do not use it.
+The every-change law (`change.py`, `2026-12-25_together`, fitted, not in service) covers every change, with game state, fouls,
+the score and pairs who come in together; `docs/single_entry_law_plan.md` records it, and builds do not use it.
 
 ## Known gaps
 

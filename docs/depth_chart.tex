@@ -70,7 +70,7 @@ In service since 22 December 2026: \code{2026-12-22_last_game} \enspace | \enspa
 Beside them: \code{2026-12-20_recent_play}; with who could play corrected, \code{2026-12-21_depth_edge_availability}\\
 and \code{2026-12-21_recent_play_availability}\\
 Beside the chart in service since 23 December 2026: the entry law \code{2026-12-23_entry}\\
-Fitted, not in service: the every-change law \code{2026-12-25_margin}; before it, \code{2026-12-24_every_change}}
+Fitted, not in service: the every-change law \code{2026-12-25_together}; before it, \code{2026-12-25_margin}}
 
 \begin{keypoint}
 Before each game the model does three things for each team.
@@ -789,18 +789,23 @@ stays is less likely. A second big is less likely to come in while bigs stay on 
 \subsection{Every change: a law fitted beside it}
 \label{sec:change}
 The entry law covers a starter's first exit. The every-change law (\code{change.py}) covers every change in regulation: re-entries, bench for bench, and the
-start of a period. It is fitted and stored but not in service, and nothing a build writes comes from it. The latest version, \code{2026-12-25_margin}, adds the
-score to \code{2026-12-24_every_change}; this section describes it. Its plan and every form tried are in \code{docs/single_entry_law_plan.md}.
+start of a period. It is fitted and stored but not in service, and nothing a build writes comes from it. The latest version, \code{2026-12-25_together}, adds to
+\code{2026-12-25_margin} terms for two players who come in together; \code{2026-12-25_margin} added the score to \code{2026-12-24_every_change}. This section
+describes the latest. Its plan and every form tried are in \code{docs/single_entry_law_plan.md}.
 
 \textbf{The law.} At a change at second $t$, the set $O$ leaves the five on court $C$ and $|O|$ players come in from the bench $B$: every available player off the
 court, starters who have left included, less those disqualified (six personal fouls, or ejected, before $t$). Each set $I\subseteq B$ of $|O|$ players comes in
 with probability
 \begin{equation}\label{eq:change}
- P(I\mid O,C,B,H_t)=\frac{\exp\sum_{j\in I}s_j}{\sum_{I'\subseteq B,\ |I'|=|O|}\exp\sum_{j\in I'}s_j},\qquad
- s_j=x_j^\top\Bigl(w+\sum_{r\in R_t}w_r\Bigr),
+\begin{aligned}
+ P(I\mid O,C,B,H_t)&=\frac{\exp S(I)}{\sum_{I'\subseteq B,\ |I'|=|O|}\exp S(I')},\qquad
+ S(I)=\sum_{j\in I}s_j+\sum_{\{j,j'\}\subseteq I}q_{jj'}^\top\Bigl(v+\sum_{r\in R_t}v_r\Bigr),\\
+ s_j&=x_j^\top\Bigl(w+\sum_{r\in R_t}w_r\Bigr),
+\end{aligned}
 \end{equation}
 where $H_t$ is the game so far and $x_j$ holds 28 inputs: the entry law's thirteen, counted before the game exactly as in Equation~\ref{eq:entry}, eight of the
-game so far, three of fouls and four of the score. The weights $w$ are shared. Each regime $r$ has its own copy $w_r$, added when the change is of it; the regimes $R_t$ are read
+game so far, three of fouls and four of the score. $q_{jj'}$ holds four inputs of two bench players who come in together, summed over the pairs of the set; with
+one coming in there is none. The weights $w$ and $v$ are shared. Each regime $r$ has its own copies $w_r$ and $v_r$, added when the change is of it; the regimes $R_t$ are read
 from what is known at the change, never from who comes in:
 
 \begin{center}
@@ -863,15 +868,34 @@ close fourth quarter, starter (\code{close_q4_started}) & $\mathrm{st}_j$ if $t\
 \end{center}
 \smallnote{Which team leads (the signed margin) was tried as well and added nothing. Forms and the rule that chose among them, fixed before scoring, are in the plan.}
 
+\textbf{The inputs of a pair.} For two bench players $j$ and $j'$, counted before the game and the same both ways: the entry law's inputs between a player who
+comes in and one who stays on court (Section~\ref{sec:entry}), taken here between the two who come in (\code{entry.counted(...).stay}).
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.36\linewidth}Y@{}}
+\toprule
+Term (code name) & Value \\
+\midrule
+two who share the floor (\code{together:lift}) & $j$ and $j'$ on court together more than their minutes alone would give (\code{lift}) \\
+two of the same spot (\code{together:conflict}) & on court together less than that (\code{conflict}) \\
+two bigs (\code{together:bigs}) & 1 if both are bigs \\
+two guards (\code{together:guards}) & 1 if both are guards \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Without them a set's score is the sum of its players' scores, and nothing is scored between two who come in together. Whether the two last left the
+court at the same second (a unit going off together) was tried as a fifth pair input and changed the log loss on 2023--24 by less than 0.001.}
+
 \textbf{Events and fit.} An event is a change in regulation with five on court before and after, as many coming in as leaving, nobody unavailable coming in,
-and a bench of at most 13, disqualified players counted; a change in which a disqualified player came in is left out. The 140 weights maximise
-$\sum_e\log P(I_e\mid\cdot)-\tfrac12\lambda\|w\|^2-\tfrac12\lambda_c\sum_r\|w_r\|^2$, with $\lambda=10^{-3}$ on the shared weights and $\lambda_c=10^{-5}$ on the
-copies, from zero by L-BFGS-B with the exact gradient (\code{scripts/fit_change.py}).
+and a bench of at most 13, disqualified players counted; a change in which a disqualified player came in is left out. The 160 weights (140 of players, 20 of pairs)
+maximise $\sum_e\log P(I_e\mid\cdot)-\tfrac12\lambda(\|w\|^2+\|v\|^2)-\tfrac12\lambda_c\sum_r(\|w_r\|^2+\|v_r\|^2)$, with $\lambda=10^{-3}$ on the shared
+weights and $\lambda_c=10^{-5}$ on the copies, from zero by L-BFGS-B with the exact gradient (\code{scripts/fit_change.py}).
 
 \textbf{Results.} Each form was chosen on 2023--24, fitted to 2018--19 to 2022--23. Fitted to 2023--24 as well, it was scored once on 2024--25, against
 pass marks fixed before scoring. \code{2026-12-24_every_change} was scored on a starter's first exit against the entry law fitted the same way, and on every
 change against the every-change law with one copy, for first exits, and a single ridge of $10^{-3}$. \code{2026-12-25_margin} was scored against
-\code{2026-12-24_every_change} on the same changes.
+\code{2026-12-24_every_change} on the same changes, and \code{2026-12-25_together} against \code{2026-12-25_margin}.
 
 \begin{center}
 \footnotesize
@@ -883,7 +907,8 @@ change against the every-change law with one copy, for first exits, and a single
 \midrule
 \code{2026-12-24_every_change}: a starter's first exit, the entry law's bench; reference the entry law & 6,032 & 0.9452 & 0.9422 & $-0.003$ ($-0.007$ to $+0.001$) \\
 \code{2026-12-24_every_change}: every change; reference one copy, one ridge & 47,444 & 1.4510 & 1.4119 & $-0.039$ ($-0.042$ to $-0.036$) \\
-\code{2026-12-25_margin}: every change; reference \code{2026-12-24_every_change} & 47,444 & 1.4119 & \textbf{1.3612} & $-0.051$ ($-0.055$ to $-0.047$) \\
+\code{2026-12-25_margin}: every change; reference \code{2026-12-24_every_change} & 47,444 & 1.4119 & 1.3612 & $-0.051$ ($-0.055$ to $-0.047$) \\
+\code{2026-12-25_together}: every change; reference \code{2026-12-25_margin} & 47,444 & 1.3612 & \textbf{1.3286} & $-0.033$ ($-0.035$ to $-0.030$) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -911,6 +936,28 @@ score and 1.339 with it, on 46,052 changes. There the score helps most with a be
 and most of all in fourth quarters decided by more than 15 points ($-0.44$); within 6 points $-0.10$; fourth quarters decided by 7 to 15 points get a little worse
 ($+0.021$), having no input of their own.}
 
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrrl@{}}
+\toprule
+Who left, 2024--25 & Events & \multicolumn{2}{c}{Log loss} & Set right & The pairs' change (90\%) \\
+& & without pairs & with pairs & with pairs & \\
+\midrule
+starters, a first exit & 7,663 & 1.146 & 1.130 & 61.9\% & $-0.017$ ($-0.020$ to $-0.013$) \\
+starters, later & 15,714 & 1.380 & 1.355 & 53.0\% & $-0.025$ ($-0.029$ to $-0.022$) \\
+only players who did not start & 13,423 & 1.239 & 1.226 & 56.4\% & $-0.013$ ($-0.015$ to $-0.010$) \\
+both & 4,628 & 1.870 & 1.733 & 48.4\% & $-0.137$ ($-0.151$ to $-0.123$) \\
+the start of a period & 6,016 & 1.469 & 1.431 & 55.1\% & $-0.037$ ($-0.043$ to $-0.032$) \\
+\midrule
+every change & 47,444 & 1.361 & 1.329 & 55.2\% & $-0.033$ ($-0.035$ to $-0.030$) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Without pairs, \code{2026-12-25_margin}; with them, \code{2026-12-25_together}. On 2023--24, fitted to 2018--19 to 2022--23: 1.339 without pairs and
+1.308 with them. There the pairs help with two coming in ($-0.046$) and most with three or more ($-0.23$); with one there is no pair ($-0.0004$). A bench player in
+for a bench player gains $-0.10$, and fourth quarters decided by 7 to 15 points $-0.076$, the band the score alone had left a little worse.}
+
 The weights at a change of each regime, the shared weights plus the regime's copy (a starter's later exit uses the shared weights alone):
 
 \begin{center}
@@ -920,44 +967,64 @@ The weights at a change of each regime, the shared weights plus the regime's cop
 \toprule
 Term (code name) & later exit & \code{first} & \code{ps} & \code{bench} & \code{both} \\
 \midrule
-subs-in-for rate (\code{fill}) & $+0.37$ & $+0.44$ & $+0.12$ & $+0.47$ & $+0.15$ \\
-position match (\code{near}) & $+0.98$ & $+0.66$ & $+0.40$ & $+0.36$ & $+0.47$ \\
-time apart (\code{apart}) & $+0.77$ & $-0.71$ & $+0.15$ & $+0.32$ & $+1.10$ \\
-plays behind (\code{plays_less}) & $-0.02$ & $+0.07$ & $+0.01$ & $+0.02$ & $+0.00$ \\
-backup (\code{edge}) & $+0.67$ & $+6.58$ & $+3.98$ & $+1.32$ & $+0.54$ \\
-shares the floor (\code{lift}) & $+0.28$ & $+0.25$ & $+0.59$ & $+0.34$ & $+0.20$ \\
-same spot (\code{conflict}) & $-0.44$ & $-0.46$ & $-0.39$ & $-0.34$ & $-0.68$ \\
-two bigs (\code{bigs}) & $-0.53$ & $-0.43$ & $-0.36$ & $-0.49$ & $-0.51$ \\
-two guards (\code{guards}) & $+0.05$ & $-0.02$ & $-0.04$ & $-0.01$ & $+0.13$ \\
-minutes (\code{minutes_long_48}) & $+0.91$ & $+0.66$ & $-0.20$ & $+2.49$ & $+3.30$ \\
-starter rate (\code{start_long_logit}) & $+0.05$ & $+0.05$ & $+0.05$ & $-0.03$ & $+0.00$ \\
-plays when available (\code{played_long}) & $-0.39$ & $-1.29$ & $+0.47$ & $-0.21$ & $+0.16$ \\
-recent minutes (\code{minutes_short_48}) & $+1.42$ & $+1.80$ & $+0.24$ & $+4.82$ & $+3.49$ \\
+subs-in-for rate (\code{fill}) & $+0.36$ & $+0.43$ & $+0.11$ & $+0.46$ & $+0.15$ \\
+position match (\code{near}) & $+1.12$ & $+1.13$ & $+0.74$ & $+0.68$ & $+0.70$ \\
+time apart (\code{apart}) & $+0.65$ & $-0.49$ & $+0.14$ & $+0.18$ & $+0.77$ \\
+plays behind (\code{plays_less}) & $-0.06$ & $+0.12$ & $+0.16$ & $+0.20$ & $+0.02$ \\
+backup (\code{edge}) & $+0.64$ & $+5.97$ & $+3.57$ & $+1.04$ & $+0.44$ \\
+shares the floor (\code{lift}) & $+0.29$ & $+0.26$ & $+0.56$ & $+0.33$ & $+0.26$ \\
+same spot (\code{conflict}) & $-0.44$ & $-0.48$ & $-0.44$ & $-0.37$ & $-0.67$ \\
+two bigs (\code{bigs}) & $-0.54$ & $-0.49$ & $-0.43$ & $-0.51$ & $-0.62$ \\
+two guards (\code{guards}) & $+0.06$ & $+0.00$ & $-0.05$ & $+0.00$ & $+0.09$ \\
+minutes (\code{minutes_long_48}) & $+0.84$ & $+0.64$ & $+0.21$ & $+2.86$ & $+2.61$ \\
+starter rate (\code{start_long_logit}) & $+0.06$ & $+0.07$ & $+0.05$ & $-0.04$ & $+0.02$ \\
+plays when available (\code{played_long}) & $-0.45$ & $-1.35$ & $+0.20$ & $-0.38$ & $-0.23$ \\
+recent minutes (\code{minutes_short_48}) & $+1.33$ & $+1.71$ & $+0.08$ & $+4.92$ & $+2.72$ \\
 \midrule
-started (\code{started}) & $-0.30$ & $-2.76$ & $-1.42$ & $-0.42$ & $-0.17$ \\
-has played (\code{played}) & $+0.37$ & $-6.82$ & $+0.60$ & $-3.01$ & $-1.09$ \\
-rest (\code{log_rest}) & $+1.52$ & $+12.04$ & $+0.20$ & $+3.98$ & $+2.34$ \\
-minutes still owed (\code{budget_left}) & $-1.00$ & $+3.80$ & $+1.80$ & $-4.82$ & $-2.53$ \\
-swap back (\code{swap_back}) & $+0.50$ & $+0.77$ & $+0.78$ & $+0.69$ & $+0.51$ \\
-starter, late in the game (\code{late_starter}) & $-0.08$ & $+2.80$ & $+8.49$ & $+1.13$ & $+0.18$ \\
-period start, started (\code{ps_started}) & --- & --- & $-1.13$ & --- & --- \\
-period start, has played (\code{ps_played}) & --- & --- & $+0.23$ & --- & --- \\
+started (\code{started}) & $-0.33$ & $-2.77$ & $-1.38$ & $-0.38$ & $-0.25$ \\
+has played (\code{played}) & $+0.35$ & $-6.73$ & $+0.59$ & $-2.97$ & $-0.99$ \\
+rest (\code{log_rest}) & $+1.50$ & $+11.91$ & $+0.12$ & $+3.86$ & $+2.14$ \\
+minutes still owed (\code{budget_left}) & $-1.00$ & $+3.72$ & $+1.89$ & $-4.74$ & $-2.28$ \\
+swap back (\code{swap_back}) & $+0.49$ & $+0.76$ & $+0.74$ & $+0.67$ & $+0.50$ \\
+starter, late in the game (\code{late_starter}) & $-0.06$ & $+2.92$ & $+8.02$ & $+1.04$ & $+0.28$ \\
+period start, started (\code{ps_started}) & --- & --- & $-1.06$ & --- & --- \\
+period start, has played (\code{ps_played}) & --- & --- & $+0.24$ & --- & --- \\
 \midrule
-fouls (\code{fouls6}) & $+0.06$ & $-0.28$ & $+0.42$ & $+0.19$ & $-0.10$ \\
-foul trouble (\code{foul_trouble}) & $-1.17$ & $-2.19$ & $-1.38$ & $-2.27$ & $-1.86$ \\
-five fouls (\code{five_fouls}) & $+0.56$ & $+0.56$ & $-0.01$ & $+2.42$ & $+1.54$ \\
+fouls (\code{fouls6}) & $+0.05$ & $-0.30$ & $+0.42$ & $+0.18$ & $-0.09$ \\
+foul trouble (\code{foul_trouble}) & $-1.17$ & $-2.18$ & $-1.36$ & $-2.25$ & $-1.83$ \\
+five fouls (\code{five_fouls}) & $+0.56$ & $+0.56$ & $-0.06$ & $+2.41$ & $+1.56$ \\
 \midrule
-margin, starter (\code{gap_started}) & $+0.18$ & $-0.38$ & $+1.86$ & $+1.12$ & $+1.19$ \\
-margin late, starter (\code{gap_late_started}) & $-0.40$ & $+1.20$ & $-4.38$ & $-2.11$ & $-1.62$ \\
-margin late, minutes (\code{gap_late_minutes}) & $-1.68$ & $+0.79$ & $-0.41$ & $-3.20$ & $-5.00$ \\
-close fourth quarter, starter (\code{close_q4_started}) & $+0.85$ & $+0.97$ & $-2.48$ & $-0.57$ & $+0.33$ \\
+margin, starter (\code{gap_started}) & $+0.16$ & $-0.39$ & $+1.72$ & $+1.07$ & $+0.93$ \\
+margin late, starter (\code{gap_late_started}) & $-0.35$ & $+1.25$ & $-4.07$ & $-2.01$ & $-1.20$ \\
+margin late, minutes (\code{gap_late_minutes}) & $-1.66$ & $+0.94$ & $-0.37$ & $-3.10$ & $-4.08$ \\
+close fourth quarter, starter (\code{close_q4_started}) & $+0.82$ & $+0.89$ & $-2.32$ & $-0.53$ & $+0.25$ \\
 \bottomrule
 \end{tabularx}
 \end{center}
 \smallnote{The period-start inputs are zero away from the start of a period. Inputs that move together are read together: rest, has played and starter late in the
 game at first exits, and recent minutes with minutes still owed; the score's four inputs with started and starter late in the game. Their single weights can shift with
 the fit while the chances stay put (refitted from the same events, \code{2026-12-24_every_change}'s moved by up to 0.30 and the chances by at most 0.003).
-\code{change.json} holds all 140 weights; \code{Change.load} reads an earlier version's 120 with zero weight on the score.}
+Adding the pairs moved the players' weights by at most 0.93 (the score's late inputs), and lift, conflict, bigs and guards by at most 0.11.}
+
+The pairs' weights at a change of each regime, the shared weights plus the regime's copy:
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrrr@{}}
+\toprule
+Term (code name) & later exit & \code{first} & \code{ps} & \code{bench} & \code{both} \\
+\midrule
+two who share the floor (\code{together:lift}) & $+0.65$ & $-0.11$ & $+0.19$ & $+0.37$ & $+0.60$ \\
+two of the same spot (\code{together:conflict}) & $-0.18$ & $-1.08$ & $-0.75$ & $-0.92$ & $-0.47$ \\
+two bigs (\code{together:bigs}) & $-0.30$ & $-0.99$ & $-0.58$ & $-0.10$ & $-0.50$ \\
+two guards (\code{together:guards}) & $-0.29$ & $-0.31$ & $-0.08$ & $-0.27$ & $-0.04$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Two who share the floor come in together more readily, except at a starter's first exit; two of the same spot, and two bigs, less readily, most of all at a
+first exit, when one usually replaces one. \code{change.json} holds all 160 weights; \code{Change.load} reads an earlier version's 140 (or 120) with zero weight on
+what it lacks.}
 
 \section{What is stored, and how to use it}
 \label{sec:use}
