@@ -52,7 +52,7 @@
 \fancyhf{}
 \fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
 \fancyhead[R]{\small\sffamily\color{muted}Model specification}
-\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 25 December 2026}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 28 December 2026}
 \fancyfoot[R]{\small\sffamily\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -65,12 +65,12 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Specification of \code{nba_depth_chart} \enspace | \enspace 25 December 2026\\
-In service since 22 December 2026: \code{2026-12-22_last_game} \enspace | \enspace before it: \code{2026-12-20_depth_edge}\\
+{\small Specification of \code{nba_depth_chart} \enspace | \enspace 28 December 2026\\
+In service since 28 December 2026: \code{2026-12-28_pair_net} \enspace | \enspace before it: \code{2026-12-22_last_game}, and \code{2026-12-20_depth_edge}\\
 Beside them: \code{2026-12-20_recent_play}; with who could play corrected, \code{2026-12-21_depth_edge_availability}\\
 and \code{2026-12-21_recent_play_availability}\\
 Beside the chart in service since 23 December 2026: the entry law \code{2026-12-23_entry}\\
-Fitted, not in service: the every-change law \code{2026-12-25_together}; before it, \code{2026-12-25_margin}}
+Fitted, not in service: the every-change law \code{2026-12-26_starter_copy}; before it, \code{2026-12-25_together}}
 
 \begin{keypoint}
 Before each game the model does three things for each team.
@@ -78,8 +78,8 @@ Before each game the model does three things for each team.
 \item It \textbf{counts a weighted directed graph} on the roster from the team's earlier games: for every ordered pair of team-mates $(i,j)$, how often
 $j$ has taken $i$'s place during games, how much more often $j$ has started when $i$ was out, and how far $j$ stands behind $i$ on the depth chart.
 \item It \textbf{scores every five} the available players can form, from each player's own record, the graph's edges within the five and toward any
-starter who is missing, and the five as a whole. Fifty-nine weights say how much each of these counts. They are the only part learned from data, and
-every team, player and pair shares them.
+starter who is missing, and the five as a whole. Fifty-nine weights say how much each of these counts, and in the chart in service a small network
+over each pair of the five adds what they miss (Section~\ref{sec:net}). These are the only part learned from data, and every team, player and pair shares them.
 \item It gives every five a \textbf{probability}, and from these each player's chance to start and, for every pair, how $j$'s chance changes when $i$
 is out: the depth chart the model predicts.
 \end{itemize}
@@ -90,9 +90,11 @@ The model uses only games played before the one it describes. It is fitted to th
 (Section~\ref{sec:fit}) and scored on the 2,460 of 2024--25. It covers the regular season. The code is named in each section; \code{docs/method.md} records how the inputs were chosen and
 what did not help, and \code{docs/theory/depth_chart_theory.pdf} gives the theory that the pair inputs come from.
 
-Five charts are current. The one in service since 22 December 2026, \code{2026-12-22_last_game}, has every input of this document, counts who could
+The chart in service since 28 December 2026, \code{2026-12-28_pair_net}, is the chart of 22 December with a learned energy beside its linear one, fitted
+together with it (Section~\ref{sec:net}); on 2024--25 its log loss is 1.077 against 1.102. Its inputs and its numbers are those of the chart of 22 December,
+\code{2026-12-22_last_game}, in service from 22 to 28 December, which has every input of this document, counts who could
 play as corrected on 21 December (Section~\ref{sec:available}), and uses numbers of its own in the formulas (Section~\ref{sec:numbers}). The chart in service
-before it, \code{2026-12-20_depth_edge}, lacks recent play (Section~\ref{sec:play}), the team's last game (Section~\ref{sec:last}), a starter's first game back,
+before that, \code{2026-12-20_depth_edge}, lacks recent play (Section~\ref{sec:play}), the team's last game (Section~\ref{sec:last}), a starter's first game back,
 how far a player stands behind the missing starters, the shapes of the clock's inputs and the terms of the whole five (Section~\ref{sec:law}), and it counts a
 player the box score marks DNP for an injury as able to play. On 2024--25, with who could play counted the same way for both, the log loss falls from 1.229
 for the chart of 20 December to 1.102 for the chart of 22 December (Section~\ref{sec:last-results}). The three charts of 20 and 21 December lie between them:
@@ -199,7 +201,8 @@ $\mathrm{lift}_{ij}$ & on court together more than their minutes would give & li
 \bottomrule
 \end{tabularx}
 \end{center}
-\smallnote{Weights of the chart in service. The first three edges enter the vacancy term $v_j(A)$, read from the missing starters $i$ toward each player $j$
+\smallnote{Weights of the chart of 22 December. In the chart in service they are fitted again beside the networks and are smaller
+(Section~\ref{sec:net}). The first three edges enter the vacancy term $v_j(A)$, read from the missing starters $i$ toward each player $j$
 who might take a place; the last three enter $\phi_{ij}$, once for each pair of a five. The edges $\Delta_{ij}$ of Section~\ref{sec:delta} are not counted:
 they are what the fitted law predicts.}
 
@@ -275,7 +278,8 @@ Let $\candidates(A)$ be all fives $S\subseteq A$. Each has the probability (\cod
 \end{equation}
 The sum runs over every five, so no five is approximated away and a five with an unavailable player has probability zero. A player's own chance is
 $p_i(A)=\sum_{S\ni i}P(S\mid A,O)$, and these add up to five. Only differences between players matter: adding a constant to every player changes nothing.
-The term $\psi(S)$ of the whole five is in the chart of 22 December only; in the others it is zero.
+The term $\psi(S)$ of the whole five is in the charts of 22 and 28 December only; in the others it is zero. The chart in service,
+\code{2026-12-28_pair_net}, adds two learned terms to $u$ (Section~\ref{sec:net}).
 
 \textbf{A model on the graph.} The score $u(S)$ has a term for each player, one for each of the ten pairs of the five, and one for the five as a whole.
 With the players' terms alone, a five would be five players each chosen on his own merits. The pair terms make a player's chance depend on who would
@@ -376,7 +380,7 @@ its starters. Opening $g$ supplies
 \end{itemize}
 The inputs come from one walk through the games in date order (\code{history.walk}), made with the chart's own numbers (Section~\ref{sec:numbers}). All rows
 of a date are written before any result of that date is read, so no result reaches its own opening or another of the same day. A player who could not play
-has no inputs in the opening, and no five that holds him is counted. The chart in service is fitted to the 14,117 openings of 2018--19 to 2023--24.
+has no inputs in the opening, and no five that holds him is counted. The charts of 22 and 28 December are fitted to the 14,117 openings of 2018--19 to 2023--24.
 
 \subsection{The likelihood}
 Every part of $u$ in Equation~\eqref{eq:law} is a weight vector times inputs, so $u$ is linear in $w$:
@@ -455,7 +459,8 @@ $\lambda=0.01$ & fixed & Equation~\eqref{eq:objective} \\
 \end{tabularx}
 \end{center}
 Of the 59 weights, nine say how much the graph's edges count: five in $v_i(A)$ and four in $\phi_{ij}$. No weight belongs to one player, one pair or one
-team. The chosen form was fitted to 2018--19 to 2023--24 and scored once on 2024--25, and that fit is the chart in service. No game of 2024--25 or later
+team. The chosen form was fitted to 2018--19 to 2023--24 and scored once on 2024--25, and that fit was the chart in service from 22 to 28 December; the chart
+in service now starts from it (Section~\ref{sec:net}). No game of 2024--25 or later
 enters a fit.
 
 \textbf{Scores.} A chart is scored on openings it was not fitted to. Its log loss is $-\frac1N\sum_g\log P_{\hat w}(S_g\mid A_g,O_g)$, Equation~\eqref{eq:loglik}
@@ -493,7 +498,7 @@ height scale, the second of the half and the margin's 30 points (\code{replaceme
 
 \section{Three depth charts}
 \label{sec:examples}
-What the chart in service says for three teams, from the games to 21 December 2026. None of these games entered a fit, and they are shown here, not scored
+What the chart of 22 December, then in service, says for three teams, from the games to 21 December 2026. None of these games entered a fit, and they are shown here, not scored
 (Section~\ref{sec:limits}). Denver and Boston are before their next games, with the players who could play in their last ones, as \code{current.parquet} and
 \code{replacements.parquet} give them. San Antonio is before its game of 21 December, which two of its starters missed, with who could play as the box score
 recorded it, as in \code{history.parquet}. \code{experiments/three_charts.py} prints every figure of this section.
@@ -710,6 +715,60 @@ of the whole, and it is not blind to the ideas: it has now confirmed four forms 
 scores to the fourth decimal; fitted to 2022--23 and before, it scores 0.871155 on 2023--24, as the search did.
 \end{itemize}
 
+\subsection{A learned energy beside the chart}
+\label{sec:net}
+The law~\eqref{eq:law} is a Boltzmann distribution over the fives whose energy $u$ is linear in the inputs. The version \code{2026-12-28_pair_net}
+(\code{net.py}) keeps that energy and adds a player network and a pair network to it:
+\begin{equation}\label{eq:net}
+ u'(S)=u(S)+\sum_{j\in S}a^\top\tanh\bigl(W\tilde x_j+b\bigr)+\sum_{\{i,j\}\subseteq S}c^\top\tanh\bigl(P\,[\tilde x_i+\tilde x_j,\ \tilde x_i\odot\tilde x_j,\ q_{ij}]+e\bigr),
+\end{equation}
+where $\tilde x_j=(x_j-\mu)/\sigma$ is player $j$'s 42 inputs scaled by their mean and standard deviation over the fitted openings' available players: his 28
+priority inputs, his 8 vacancy inputs with the available set $A$, and his roles (the five positions as 0/1 and the scaled height); $q_{ij}$ is the pair's
+four inputs of its own history, as in $\phi_{ij}$. The player network has 16 hidden units and the pair network 8: 1,424 weights beside the chart's 59, stored
+in \code{chart.json} under \code{net} with $\mu$ and $\sigma$. The player network's part is added to the player's own term, so it also counts in the cut of a
+list to 22; the pair network's to each five.
+
+\textbf{Fit.} Penalised maximum likelihood over the same openings and with the same exact sum over every five as Section~\ref{sec:fit}. It starts from the chart
+of 22 December fitted to the same seasons, with the networks' output weights $a$ and $c$ at zero (so the start is that chart) and $W$ and $P$ drawn with seed 0
+from a normal of standard deviation $1/\sqrt{\text{fan-in}}$; all weights, the linear ones included, are then fitted together. The linear weights keep the ridge
+$\lambda=0.01$ and the networks' weights have their own, also $0.01$, chosen on 2022--23 from $0.01$ and $0.001$. The energy is no longer linear in the weights,
+so $J$ is not convex and the estimate depends on the start; L-BFGS-B stops after 3,000 steps, before it has converged ($J/N=0.9353699$), as in the form chosen.
+
+\textbf{Choice and check.} Under a rule written before scoring (\code{docs/literature_ideas.md}, idea 7), three forms were fitted to 2018--19 to 2022--23
+and scored on 2023--24: the player network alone, with the pair network, and with a network over the whole five. With the pair network the loss fell from
+0.8712 to 0.8584 ($-0.0128$, $-0.025$ to $-0.001$), the most of the three; the player network alone gave $-0.0059$, the whole five's $-0.0031$ (interval across
+zero). Fitted to 2023--24 as well and scored once on 2024--25 (\code{scripts/fit.py}, form \code{pair_net}):
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrl@{}}
+\toprule
+Openings of 2024--25 & Number & 22 December & With the networks & Change (90\% interval) \\
+\midrule
+All & 2,460 & 1.1016 & \textbf{1.0768} & $-0.025$ ($-0.038$ to $-0.012$) \\
+A starter of the last game missing & 777 & 1.9569 & 1.9398 & $-0.017$ \\
+All five there, five changed & 552 & 1.8300 & 1.7667 & $-0.063$ \\
+All five there, five unchanged & 1,131 & 0.1585 & 0.1473 & $-0.011$ \\
+Five right & & 70.8\% & 70.9\% & \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The gain is in the chances more than in the most likely five: the chart is surer where it is right and less sure where it is wrong. What the linear energy
+misses is mostly between two players.
+
+\textbf{What the fit did.} Fitted together, the networks took over most of the linear weights' work. The penalty took the player network's output weights to
+about $10^{-8}$, so it adds nothing. The pair network sees each player through $\tilde x_i+\tilde x_j$ in four pairs of every five, and so carries his own record
+as well as the pair's. The largest linear weight fell from 4.5 to 0.13, and the linear part of a player's score (\code{priority} in the tables) now varies
+about a quarter as much between the players of a team-game (standard deviation 0.63 against 2.65). It is no longer the player's strength on its own: the
+chances, which hold the networks, are. The weights of the tables above are those of the chart of 22 December; \code{docs/production_model.md} gives those of
+the chart in service, with every weight of its networks.
+
+\textbf{Downstream.} With its opening law refitted on this chart, the rotation model forecast the opening five of the 1,038 games of 2024--25 from
+1 February with log loss 1.180 against 1.211, and over 517 of those games its error in player minutes fell by 0.24 minutes (90\% interval 0.03 to 0.45),
+better by sign on 16 of 17 measures and worse on none. Through it, the game engine's spread, total and winners were level over 260 games. Its reader computes
+the networks (\code{spoke_chart.Net}). The chart has been in service since 28 December 2026.
+
 \section{Who comes in during a game}
 \label{sec:entry}
 The chart says who starts. Once the game is on, the question is who comes in when a starter goes out. The fill rates of Section~\ref{sec:graph}
@@ -789,9 +848,9 @@ stays is less likely. A second big is less likely to come in while bigs stay on 
 \subsection{Every change: a law fitted beside it}
 \label{sec:change}
 The entry law covers a starter's first exit. The every-change law (\code{change.py}) covers every change in regulation: re-entries, bench for bench, and the
-start of a period. It is fitted and stored but not in service, and nothing a build writes comes from it. The latest version, \code{2026-12-25_together}, adds to
-\code{2026-12-25_margin} terms for two players who come in together; \code{2026-12-25_margin} added the score to \code{2026-12-24_every_change}. This section
-describes the latest. Its plan and every form tried are in \code{docs/single_entry_law_plan.md}.
+start of a period. It is fitted and stored but not in service, and nothing a build writes comes from it. The latest version, \code{2026-12-26_starter_copy}, gives a
+bench player who started the game a copy of the player weights of his own; \code{2026-12-25_together} added terms for two players who come in together,
+\code{2026-12-25_margin} the score to \code{2026-12-24_every_change}. This section describes the latest. Its plan and every form tried are in \code{docs/single_entry_law_plan.md}.
 
 \textbf{The law.} At a change at second $t$, the set $O$ leaves the five on court $C$ and $|O|$ players come in from the bench $B$: every available player off the
 court, starters who have left included, less those disqualified (six personal fouls, or ejected, before $t$). Each set $I\subseteq B$ of $|O|$ players comes in
@@ -800,13 +859,14 @@ with probability
 \begin{aligned}
  P(I\mid O,C,B,H_t)&=\frac{\exp S(I)}{\sum_{I'\subseteq B,\ |I'|=|O|}\exp S(I')},\qquad
  S(I)=\sum_{j\in I}s_j+\sum_{\{j,j'\}\subseteq I}q_{jj'}^\top\Bigl(v+\sum_{r\in R_t}v_r\Bigr),\\
- s_j&=x_j^\top\Bigl(w+\sum_{r\in R_t}w_r\Bigr),
+ s_j&=x_j^\top\Bigl(w+\sum_{r\in R_t}w_r+\mathrm{st}_j\,u\Bigr),
 \end{aligned}
 \end{equation}
 where $H_t$ is the game so far and $x_j$ holds 28 inputs: the entry law's thirteen, counted before the game exactly as in Equation~\ref{eq:entry}, eight of the
 game so far, three of fouls and four of the score. $q_{jj'}$ holds four inputs of two bench players who come in together, summed over the pairs of the set; with
 one coming in there is none. The weights $w$ and $v$ are shared. Each regime $r$ has its own copies $w_r$ and $v_r$, added when the change is of it; the regimes $R_t$ are read
-from what is known at the change, never from who comes in:
+from what is known at the change, never from who comes in. $u$ is a copy of the 28 player weights for a bench player who started the game ($\mathrm{st}_j=1$),
+the same at every change: a starter comes back on his own clock, the bench by role.
 
 \begin{center}
 \small
@@ -888,14 +948,15 @@ two guards (\code{together:guards}) & 1 if both are guards \\
 court at the same second (a unit going off together) was tried as a fifth pair input and changed the log loss on 2023--24 by less than 0.001.}
 
 \textbf{Events and fit.} An event is a change in regulation with five on court before and after, as many coming in as leaving, nobody unavailable coming in,
-and a bench of at most 13, disqualified players counted; a change in which a disqualified player came in is left out. The 160 weights (140 of players, 20 of pairs)
-maximise $\sum_e\log P(I_e\mid\cdot)-\tfrac12\lambda(\|w\|^2+\|v\|^2)-\tfrac12\lambda_c\sum_r(\|w_r\|^2+\|v_r\|^2)$, with $\lambda=10^{-3}$ on the shared
+and a bench of at most 13, disqualified players counted; a change in which a disqualified player came in is left out. The 188 weights (140 of players, 20 of pairs, 28 of the starters' copy)
+maximise $\sum_e\log P(I_e\mid\cdot)-\tfrac12\lambda(\|w\|^2+\|v\|^2)-\tfrac12\lambda_c\bigl(\sum_r(\|w_r\|^2+\|v_r\|^2)+\|u\|^2\bigr)$, with $\lambda=10^{-3}$ on the shared
 weights and $\lambda_c=10^{-5}$ on the copies, from zero by L-BFGS-B with the exact gradient (\code{scripts/fit_change.py}).
 
 \textbf{Results.} Each form was chosen on 2023--24, fitted to 2018--19 to 2022--23. Fitted to 2023--24 as well, it was scored once on 2024--25, against
 pass marks fixed before scoring. \code{2026-12-24_every_change} was scored on a starter's first exit against the entry law fitted the same way, and on every
 change against the every-change law with one copy, for first exits, and a single ridge of $10^{-3}$. \code{2026-12-25_margin} was scored against
-\code{2026-12-24_every_change} on the same changes, and \code{2026-12-25_together} against \code{2026-12-25_margin}.
+\code{2026-12-24_every_change} on the same changes, \code{2026-12-25_together} against \code{2026-12-25_margin}, and \code{2026-12-26_starter_copy}
+against \code{2026-12-25_together}.
 
 \begin{center}
 \footnotesize
@@ -908,7 +969,8 @@ change against the every-change law with one copy, for first exits, and a single
 \code{2026-12-24_every_change}: a starter's first exit, the entry law's bench; reference the entry law & 6,032 & 0.9452 & 0.9422 & $-0.003$ ($-0.007$ to $+0.001$) \\
 \code{2026-12-24_every_change}: every change; reference one copy, one ridge & 47,444 & 1.4510 & 1.4119 & $-0.039$ ($-0.042$ to $-0.036$) \\
 \code{2026-12-25_margin}: every change; reference \code{2026-12-24_every_change} & 47,444 & 1.4119 & 1.3612 & $-0.051$ ($-0.055$ to $-0.047$) \\
-\code{2026-12-25_together}: every change; reference \code{2026-12-25_margin} & 47,444 & 1.3612 & \textbf{1.3286} & $-0.033$ ($-0.035$ to $-0.030$) \\
+\code{2026-12-25_together}: every change; reference \code{2026-12-25_margin} & 47,444 & 1.3612 & 1.3286 & $-0.033$ ($-0.035$ to $-0.030$) \\
+\code{2026-12-26_starter_copy}: every change; reference \code{2026-12-25_together} & 47,444 & 1.3286 & \textbf{1.3151} & $-0.014$ ($-0.015$ to $-0.012$) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -958,6 +1020,29 @@ every change & 47,444 & 1.361 & 1.329 & 55.2\% & $-0.033$ ($-0.035$ to $-0.030$)
 1.308 with them. There the pairs help with two coming in ($-0.046$) and most with three or more ($-0.23$); with one there is no pair ($-0.0004$). A bench player in
 for a bench player gains $-0.10$, and fourth quarters decided by 7 to 15 points $-0.076$, the band the score alone had left a little worse.}
 
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrrl@{}}
+\toprule
+Who left, 2024--25 & Events & \multicolumn{2}{c}{Log loss} & Set right & The starters' copy's change (90\%) \\
+& & without it & with it & with it & \\
+\midrule
+starters, a first exit & 7,663 & 1.130 & 1.122 & 62.0\% & $-0.007$ ($-0.009$ to $-0.006$) \\
+starters, later & 15,714 & 1.355 & 1.339 & 53.8\% & $-0.016$ ($-0.019$ to $-0.013$) \\
+only players who did not start & 13,423 & 1.226 & 1.212 & 57.1\% & $-0.014$ ($-0.017$ to $-0.011$) \\
+both & 4,628 & 1.733 & 1.707 & 49.7\% & $-0.026$ ($-0.032$ to $-0.019$) \\
+the start of a period & 6,016 & 1.431 & 1.427 & 55.3\% & $-0.004$ ($-0.010$ to $+0.001$) \\
+\midrule
+every change & 47,444 & 1.329 & 1.315 & 55.8\% & $-0.014$ ($-0.015$ to $-0.012$) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Without it, \code{2026-12-25_together}; with it, \code{2026-12-26_starter_copy}. On 2023--24, fitted to 2018--19 to 2022--23: 1.308 without it and
+1.291 with it ($-0.017$), against a copy only where bench players alone left ($-0.005$) and both copies ($-0.018$, within 0.001 and not converged). There every
+kind of change gains, with one coming in ($-0.014$) as with two or more ($-0.023$): a starter in for a bench player $-0.009$, a bench player in for a bench player
+$-0.040$, a starter in for a starter $-0.045$. Its first fit took 973 of the solver's steps, so the limit is now 2,000.}
+
 The weights at a change of each regime, the shared weights plus the regime's copy (a starter's later exit uses the shared weights alone):
 
 \begin{center}
@@ -967,44 +1052,45 @@ The weights at a change of each regime, the shared weights plus the regime's cop
 \toprule
 Term (code name) & later exit & \code{first} & \code{ps} & \code{bench} & \code{both} \\
 \midrule
-subs-in-for rate (\code{fill}) & $+0.36$ & $+0.43$ & $+0.11$ & $+0.46$ & $+0.15$ \\
-position match (\code{near}) & $+1.12$ & $+1.13$ & $+0.74$ & $+0.68$ & $+0.70$ \\
-time apart (\code{apart}) & $+0.65$ & $-0.49$ & $+0.14$ & $+0.18$ & $+0.77$ \\
-plays behind (\code{plays_less}) & $-0.06$ & $+0.12$ & $+0.16$ & $+0.20$ & $+0.02$ \\
-backup (\code{edge}) & $+0.64$ & $+5.97$ & $+3.57$ & $+1.04$ & $+0.44$ \\
-shares the floor (\code{lift}) & $+0.29$ & $+0.26$ & $+0.56$ & $+0.33$ & $+0.26$ \\
-same spot (\code{conflict}) & $-0.44$ & $-0.48$ & $-0.44$ & $-0.37$ & $-0.67$ \\
-two bigs (\code{bigs}) & $-0.54$ & $-0.49$ & $-0.43$ & $-0.51$ & $-0.62$ \\
-two guards (\code{guards}) & $+0.06$ & $+0.00$ & $-0.05$ & $+0.00$ & $+0.09$ \\
-minutes (\code{minutes_long_48}) & $+0.84$ & $+0.64$ & $+0.21$ & $+2.86$ & $+2.61$ \\
-starter rate (\code{start_long_logit}) & $+0.06$ & $+0.07$ & $+0.05$ & $-0.04$ & $+0.02$ \\
-plays when available (\code{played_long}) & $-0.45$ & $-1.35$ & $+0.20$ & $-0.38$ & $-0.23$ \\
-recent minutes (\code{minutes_short_48}) & $+1.33$ & $+1.71$ & $+0.08$ & $+4.92$ & $+2.72$ \\
+subs-in-for rate (\code{fill}) & $+0.33$ & $+0.39$ & $+0.02$ & $+0.38$ & $+0.11$ \\
+position match (\code{near}) & $+1.02$ & $+1.06$ & $+0.46$ & $+0.39$ & $+0.47$ \\
+time apart (\code{apart}) & $+0.62$ & $-0.49$ & $+0.07$ & $+0.20$ & $+0.68$ \\
+plays behind (\code{plays_less}) & $+0.00$ & $+0.14$ & $+0.18$ & $+0.24$ & $+0.08$ \\
+backup (\code{edge}) & $+0.73$ & $+6.02$ & $+4.00$ & $+0.79$ & $+0.87$ \\
+shares the floor (\code{lift}) & $+0.35$ & $+0.30$ & $+0.64$ & $+0.41$ & $+0.34$ \\
+same spot (\code{conflict}) & $-0.45$ & $-0.48$ & $-0.47$ & $-0.40$ & $-0.68$ \\
+two bigs (\code{bigs}) & $-0.55$ & $-0.50$ & $-0.48$ & $-0.57$ & $-0.63$ \\
+two guards (\code{guards}) & $+0.07$ & $+0.01$ & $-0.01$ & $+0.04$ & $+0.12$ \\
+minutes (\code{minutes_long_48}) & $+0.76$ & $+0.68$ & $+0.01$ & $+2.48$ & $+2.25$ \\
+starter rate (\code{start_long_logit}) & $+0.03$ & $+0.05$ & $+0.00$ & $-0.10$ & $-0.02$ \\
+plays when available (\code{played_long}) & $-0.21$ & $-1.20$ & $+1.00$ & $+0.60$ & $+0.44$ \\
+recent minutes (\code{minutes_short_48}) & $+1.29$ & $+1.80$ & $-0.15$ & $+4.31$ & $+2.23$ \\
 \midrule
-started (\code{started}) & $-0.33$ & $-2.77$ & $-1.38$ & $-0.38$ & $-0.25$ \\
-has played (\code{played}) & $+0.35$ & $-6.73$ & $+0.59$ & $-2.97$ & $-0.99$ \\
-rest (\code{log_rest}) & $+1.50$ & $+11.91$ & $+0.12$ & $+3.86$ & $+2.14$ \\
-minutes still owed (\code{budget_left}) & $-1.00$ & $+3.72$ & $+1.89$ & $-4.74$ & $-2.28$ \\
-swap back (\code{swap_back}) & $+0.49$ & $+0.76$ & $+0.74$ & $+0.67$ & $+0.50$ \\
-starter, late in the game (\code{late_starter}) & $-0.06$ & $+2.92$ & $+8.02$ & $+1.04$ & $+0.28$ \\
-period start, started (\code{ps_started}) & --- & --- & $-1.06$ & --- & --- \\
-period start, has played (\code{ps_played}) & --- & --- & $+0.24$ & --- & --- \\
+started (\code{started}) & $-0.01$ & $-1.58$ & $-0.40$ & $+0.39$ & $+0.19$ \\
+has played (\code{played}) & $+0.82$ & $-5.41$ & $+1.36$ & $-1.25$ & $+0.41$ \\
+rest (\code{log_rest}) & $+0.87$ & $+9.38$ & $-1.35$ & $+1.63$ & $+0.53$ \\
+minutes still owed (\code{budget_left}) & $-0.93$ & $+3.66$ & $+2.37$ & $-3.77$ & $-1.57$ \\
+swap back (\code{swap_back}) & $+0.44$ & $+0.59$ & $+0.59$ & $+0.47$ & $+0.38$ \\
+starter, late in the game (\code{late_starter}) & $+0.00$ & $+2.15$ & $+7.40$ & $+0.45$ & $+0.19$ \\
+period start, started (\code{ps_started}) & --- & --- & $-0.39$ & --- & --- \\
+period start, has played (\code{ps_played}) & --- & --- & $+0.54$ & --- & --- \\
 \midrule
-fouls (\code{fouls6}) & $+0.05$ & $-0.30$ & $+0.42$ & $+0.18$ & $-0.09$ \\
-foul trouble (\code{foul_trouble}) & $-1.17$ & $-2.18$ & $-1.36$ & $-2.25$ & $-1.83$ \\
-five fouls (\code{five_fouls}) & $+0.56$ & $+0.56$ & $-0.06$ & $+2.41$ & $+1.56$ \\
+fouls (\code{fouls6}) & $+0.06$ & $-0.55$ & $+0.27$ & $+0.00$ & $-0.16$ \\
+foul trouble (\code{foul_trouble}) & $-0.75$ & $-1.10$ & $-0.68$ & $-1.23$ & $-1.03$ \\
+five fouls (\code{five_fouls}) & $+0.25$ & $+0.25$ & $-1.06$ & $+1.14$ & $+0.60$ \\
 \midrule
-margin, starter (\code{gap_started}) & $+0.16$ & $-0.39$ & $+1.72$ & $+1.07$ & $+0.93$ \\
-margin late, starter (\code{gap_late_started}) & $-0.35$ & $+1.25$ & $-4.07$ & $-2.01$ & $-1.20$ \\
-margin late, minutes (\code{gap_late_minutes}) & $-1.66$ & $+0.94$ & $-0.37$ & $-3.10$ & $-4.08$ \\
-close fourth quarter, starter (\code{close_q4_started}) & $+0.82$ & $+0.89$ & $-2.32$ & $-0.53$ & $+0.25$ \\
+margin, starter (\code{gap_started}) & $+0.01$ & $-0.93$ & $+0.96$ & $+0.21$ & $+0.29$ \\
+margin late, starter (\code{gap_late_started}) & $-0.03$ & $+1.33$ & $-2.69$ & $-0.48$ & $-0.12$ \\
+margin late, minutes (\code{gap_late_minutes}) & $-1.88$ & $+0.27$ & $-1.25$ & $-3.78$ & $-4.48$ \\
+close fourth quarter, starter (\code{close_q4_started}) & $+0.01$ & $+0.05$ & $-3.29$ & $-1.36$ & $-0.66$ \\
 \bottomrule
 \end{tabularx}
 \end{center}
 \smallnote{The period-start inputs are zero away from the start of a period. Inputs that move together are read together: rest, has played and starter late in the
 game at first exits, and recent minutes with minutes still owed; the score's four inputs with started and starter late in the game. Their single weights can shift with
 the fit while the chances stay put (refitted from the same events, \code{2026-12-24_every_change}'s moved by up to 0.30 and the chances by at most 0.003).
-Adding the pairs moved the players' weights by at most 0.93 (the score's late inputs), and lift, conflict, bigs and guards by at most 0.11.}
+Adding the pairs moved the players' weights by at most 0.93 (the score's late inputs), and lift, conflict, bigs and guards by at most 0.11. Adding the
+starters' copy moved them by at most 1.90 (rest at a first exit, which the copy now shares with started).}
 
 The pairs' weights at a change of each regime, the shared weights plus the regime's copy:
 
@@ -1015,16 +1101,46 @@ The pairs' weights at a change of each regime, the shared weights plus the regim
 \toprule
 Term (code name) & later exit & \code{first} & \code{ps} & \code{bench} & \code{both} \\
 \midrule
-two who share the floor (\code{together:lift}) & $+0.65$ & $-0.11$ & $+0.19$ & $+0.37$ & $+0.60$ \\
-two of the same spot (\code{together:conflict}) & $-0.18$ & $-1.08$ & $-0.75$ & $-0.92$ & $-0.47$ \\
-two bigs (\code{together:bigs}) & $-0.30$ & $-0.99$ & $-0.58$ & $-0.10$ & $-0.50$ \\
-two guards (\code{together:guards}) & $-0.29$ & $-0.31$ & $-0.08$ & $-0.27$ & $-0.04$ \\
+two who share the floor (\code{together:lift}) & $+0.61$ & $-0.12$ & $+0.22$ & $+0.37$ & $+0.59$ \\
+two of the same spot (\code{together:conflict}) & $-0.20$ & $-1.08$ & $-0.70$ & $-0.87$ & $-0.41$ \\
+two bigs (\code{together:bigs}) & $-0.32$ & $-1.01$ & $-0.63$ & $-0.14$ & $-0.56$ \\
+two guards (\code{together:guards}) & $-0.29$ & $-0.31$ & $-0.09$ & $-0.28$ & $-0.05$ \\
 \bottomrule
 \end{tabularx}
 \end{center}
 \smallnote{Two who share the floor come in together more readily, except at a starter's first exit; two of the same spot, and two bigs, less readily, most of all at a
-first exit, when one usually replaces one. \code{change.json} holds all 160 weights; \code{Change.load} reads an earlier version's 140 (or 120) with zero weight on
-what it lacks.}
+first exit, when one usually replaces one.}
+
+\needspace{14\baselineskip}
+The starters' copy $u$, added to the weights above for a bench player who started the game, at every change:
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\linewidth}{@{}Yr@{\hspace{1.2em}}Yr@{}}
+\toprule
+Term (code name) & $u$ & Term (code name) & $u$ \\
+\midrule
+subs-in-for rate (\code{fill}) & $+0.12$ & has played (\code{played}) & $-0.79$ \\
+position match (\code{near}) & $+0.34$ & rest (\code{log_rest}) & $+3.82$ \\
+time apart (\code{apart}) & $-0.06$ & minutes still owed (\code{budget_left}) & $-2.30$ \\
+plays behind (\code{plays_less}) & $-0.06$ & swap back (\code{swap_back}) & $+0.21$ \\
+backup (\code{edge}) & $+1.09$ & starter, late in the game (\code{late_starter}) & $-0.66$ \\
+shares the floor (\code{lift}) & $-0.11$ & period start, started (\code{ps_started}) & $-0.39$ \\
+same spot (\code{conflict}) & $+0.08$ & period start, has played (\code{ps_played}) & $-0.39$ \\
+two bigs (\code{bigs}) & $+0.06$ & fouls (\code{fouls6}) & $+0.33$ \\
+two guards (\code{guards}) & $-0.07$ & foul trouble (\code{foul_trouble}) & $-1.22$ \\
+minutes (\code{minutes_long_48}) & $+0.43$ & five fouls (\code{five_fouls}) & $+1.67$ \\
+starter rate (\code{start_long_logit}) & $+0.07$ & margin, starter (\code{gap_started}) & $+0.85$ \\
+plays when available (\code{played_long}) & $-2.21$ & margin late, starter (\code{gap_late_started}) & $-2.30$ \\
+recent minutes (\code{minutes_short_48}) & $+1.60$ & margin late, minutes (\code{gap_late_minutes}) & $+1.71$ \\
+started (\code{started}) & $-0.79$ & close fourth quarter, starter (\code{close_q4_started}) & $+0.89$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{A starter's rest counts far more than a bench player's: he comes back on his own clock. Minutes still owed, plays when available, and the score late in
+the game count less for him; five fouls and recent minutes more. \code{change.json} holds all 188 weights; \code{Change.load} reads an earlier version's 160, 140
+or 120 with zero weight on what it lacks.}
 
 \section{What is stored, and how to use it}
 \label{sec:use}
@@ -1186,7 +1302,8 @@ Name in \code{chart.json} & Input & Plain & 19 Dec. & 20 Dec. & Recent & 20 Dec.
 \noindent 20 Dec.: \code{2026-12-20_depth_edge}, in service from 20 to 22 December.\\
 Recent: \code{2026-12-20_recent_play}, fitted beside it.\\
 Corrected: \code{2026-12-21_depth_edge_availability} and \code{2026-12-21_recent_play_availability}, the two forms fitted again on 21 December
-with who could play corrected (Section~\ref{sec:available}); 22 Dec.: \code{2026-12-22_last_game}, the chart in service, with its own numbers (Section~\ref{sec:numbers}).\\
+with who could play corrected (Section~\ref{sec:available}); 22 Dec.: \code{2026-12-22_last_game}, with its own numbers (Section~\ref{sec:numbers}), in service from
+22 to 28 December, and the start of the chart in service, \code{2026-12-28_pair_net}, whose linear weights are fitted again beside its networks (Section~\ref{sec:net}).\\
 \code{docs/production_model.md} gives every weight of the chart in service to the last digit; \code{python scripts/describe.py <version> --out <file>} writes
 the same for any other chart.
 

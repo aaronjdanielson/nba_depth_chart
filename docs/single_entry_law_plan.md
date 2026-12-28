@@ -15,7 +15,8 @@ Two laws answer "who comes in when players go out":
     player's usual, swapping back, how late it is, period start), fouls, and the score margin.
   - Every weight has a copy for each kind of change: first exits, period starts, bench only, and both.
   - Versions: `2026-12-24_every_change` (BB, step 8), then `2026-12-25_margin` (G4, with the score, step 9), then
-    `2026-12-25_together` (P2, with pairs who come in together, step 10).
+    `2026-12-25_together` (P2, with pairs who come in together, step 10), then `2026-12-26_starter_copy` (B1, a copy of the
+    weights for a bench player who started the game, step 11).
   - The text below "Where we are" keeps the record as it was on 24 December; the steps carry what followed.
 - **For now we keep both:** the law in service for first exits, the every-change law for every other change.
 
@@ -242,6 +243,18 @@ fail it. Who left is known at the change.
    - Built (the user's go-ahead): `change.TOGETHER`, 20 weights after the players' 140; chances over every set (`set_chances`);
      `Change.load` reads earlier versions with zero pair weights, and their parity files still hold exactly. The parity file
      lists each change's nonzero pair inputs.
+11. **A starter on the bench (the user, 26 December). Done, kept: `2026-12-26_starter_copy`.** The rotation model found the pairs
+   version worse where one comes in (+0.0043); one set of player weights served starters coming back and players who did not start.
+   - Forms: a copy of the 28 weights times `started`, at every change (B1), only where bench players alone left (B2), both (B3);
+     the copies' ridge 1e-5. Rule, fixed before scoring: as in step 10, against P2.
+   - 2023-24: B1 1.2908 (−0.0169 [−0.0185, −0.0154]), B2 1.3023, B3 1.2901 (not converged); all pass; B1 chosen; first exits
+     −0.0069. One in −0.014, two or more −0.023; a starter for a bench player −0.009, bench for bench −0.040, starter for starter
+     −0.045. A check with no copy gave P2's loss on every change exactly.
+   - Confirmed on 2024-25 (rule written down before the fit): 1.3151 against 1.3286, −0.0136 [−0.0151, −0.0120]; first exits
+     −0.0074 [−0.0088, −0.0059]; later −0.016, bench only −0.014, both −0.026, period starts −0.004 [−0.010, +0.001].
+   - The copy's largest weights: rest +3.8, minutes still owed −2.3, the score late −2.3, plays when available −2.2.
+   - Built (the user's go-ahead): `change.STARTER`, 28 weights after the pairs' 20; `Change.scores`; `Change.load` reads the
+     earlier versions with a zero copy, and their parity files still hold exactly; the solver's step limit is 2,000.
 
 ## Terms
 
@@ -330,6 +343,10 @@ With pairs (`2026-12-25_together`, 25 December):
 - Each pair's term is a pregame score per block, like `stay_score`: the trial table for 2024-25 adds `together_score_<block>`
   to `history_replacements`.
 
+With the starter copy (`2026-12-26_starter_copy`, 26 December):
+- A bench player who started the game adds the copy to his weights. In the trial table each pregame score gains a block
+  `starter` (`leave_score_starter`, `stay_score_starter`, `own_score_starter`), counted for players whose `started` is 1.
+
 That changes the interface. Before building, agree it with the rotation model's session, and declare any new
 file or column with the hub. Until then the pregame tables stay as they are.
 
@@ -343,3 +360,4 @@ file or column with the hub. Until then the pregame tables stay as they are.
 | 8 | half a day, plus coordination with the rotation model |
 | 9 | five fits of 1.5 hours in parallel, then a stored fit of 1.5 hours |
 | 10 | a walk of the events with pair inputs, four fits of 20 minutes, then a stored fit of an hour |
+| 11 | four fits of 3 hours in parallel on the cached events, then a stored fit of an hour |

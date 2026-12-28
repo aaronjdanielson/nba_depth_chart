@@ -47,7 +47,7 @@
 \fancyhf{}
 \fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
 \fancyhead[R]{\small\sffamily\color{muted}Theory}
-\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 25 December 2026}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 26 December 2026}
 \fancyfoot[R]{\small\sffamily\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -60,7 +60,7 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 25 December 2026}
+{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 26 December 2026}
 
 \begin{keypoint}
 A depth chart is not a ranking. The theory describes a roster by three things:
@@ -574,7 +574,7 @@ Section~\ref{sec:subs} makes substitutions the primitive process. Since 23 Decem
 \begin{itemize}
 \item the \textbf{entry law} (\code{2026-12-23_entry}, in service since 23 December 2026): who comes in when starters leave the court for the first time in a
 game, from the players who did not start;
-\item the \textbf{every-change law} (\code{change.py}; its latest version \code{2026-12-25_together}, fitted, not in service): who comes in at any change in
+\item the \textbf{every-change law} (\code{change.py}; its latest version \code{2026-12-26_starter_copy}, fitted, not in service): who comes in at any change in
 regulation, from every available player off the court, starters who have left included, less those fouled out or ejected.
 \end{itemize}
 The specification defines them. This section sets them against the theory.
@@ -597,7 +597,8 @@ logarithm, position match, time apart, how often $j$ plays behind $i$, and the b
 \item $o_j$ is the entrant's own term $\psi_j$: his minutes at two time scales, how often he starts, and the share of games he plays when available.
 \item $g_j(x_t)$ is the game so far, the $x_t$ of Section~\ref{sec:setting}, in the every-change law only. It covers whether $j$ started and has played, his rest,
 the minutes he is still owed, whether he would swap back for the player who replaced him, how late it is, the start of a period, his fouls, and since
-25 December 2026 the score margin.
+25 December 2026 the score margin. Since 26 December 2026 every weight of $s_j$ has a second copy for a bench player who started the game:
+a starter on the bench is scored by his own law.
 \item $p(j,j')$, the \emph{pair score}, is the complementarity $\kappa$ between two who come in together: the stay score's four inputs taken between them,
 with weights of their own. It is in the every-change law only, since 25 December 2026; with one coming in there is no pair.
 \end{itemize}
@@ -648,6 +649,10 @@ in a fourth quarter within six points, other starters are more likely to come in
 coming in lowered the loss by 0.031 on 2023--24, by 0.046 where two come in and 0.23 where three or more do, and by 0.033 on 2024--25, first exits included
 ($-0.017$). Two who share the floor come in together more readily; two of the same spot, and two bigs, less readily, most at a first exit. A unit that left the
 court together added less than 0.001 beyond them.
+\item \textbf{A starter on the bench is a different kind of player.} One set of weights served starters waiting to come back and players who did not start.
+Giving starters a copy of their own lowered the loss by 0.017 on 2023--24 and by 0.014 on 2024--25, every kind of change better, first exits
+included ($-0.007$). The largest difference is rest: it counts far more for a starter, who comes back on his own clock, than for a bench player, who comes in
+by role.
 \item \textbf{Composition, not timing, downstream as well.} The rotation model simulates whole games, with its own law of when changes happen. With the
 every-change law without the score in its step of who comes in, it lowered the loss of the next five by 0.040 ($-0.043$ to $-0.036$) on the changes of
 2024--25 after 1 February 2025. In complete simulated games of 2024--25 the right players shared the court more often: the share of simulated time on a five

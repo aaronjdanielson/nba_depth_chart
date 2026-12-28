@@ -3,7 +3,9 @@
 The full specification, with every definition and weight, is `docs/depth_chart.pdf` (source: `docs/depth_chart.tex`). This note gives the
 law in brief, the choices behind it, and what did not help. The theory that the pair inputs come from is `docs/theory/depth_chart_theory.pdf`.
 
-Version `2026-12-22_last_game`, in service since 22 December 2026; before it `2026-12-20_depth_edge` (from 20 December) and
+Version `2026-12-28_pair_net`, in service since 28 December 2026, is `2026-12-22_last_game` with a pair network fitted beside it
+(`net.py`; `docs/literature_ideas.md`, idea 7; the specification's "A learned energy beside the chart"). This document describes the
+inputs and their choice, which are those of `2026-12-22_last_game`, in service from 22 to 28 December 2026; before it `2026-12-20_depth_edge` (from 20 December) and
 `2026-12-19_replacement`. To the chart of 20 December it adds recent play, a starter's first game back and how far a player stands
 behind the missing starters (below), and what the team's last game showed, shapes of the clock's inputs, terms of the whole five and
 numbers of its own ("Every remaining avenue"). It counts who was available as corrected on 21 December ("Who was available"). Fitted
@@ -889,6 +891,20 @@ the fifth input added less than 0.001. The gain is all where two or more come in
 experiment's (1.3078), and on 2024-25 it scores 1.3286 against 1.3612, −0.033 [−0.035, −0.030], every group by who left better,
 first exits included (−0.017 [−0.020, −0.013]). Two who share the floor come in together more readily; two of the same spot, and
 two bigs, less readily. The 20 pair weights follow the players' 140 (`change.TOGETHER`); chances are computed over every set.
+
+## A starter on the bench (26 December 2026)
+
+In the rotation model's in-game step the pairs version was a little worse than the score version where one player comes in
+(+0.0043). Holding those changes at the score version's weights was no better on 2023-24 (`docs/literature_ideas.md`, 1a): the one
+set of player weights traded a starter coming back for a bench player (worse) against a bench player for a bench player (better).
+Whether a bench player started the game is known before the change, so the 28 weights got a copy for starters. Three forms were
+fitted to 2018-19 to 2022-23 and scored on 2023-24 against the pairs form (1.3078), with a rule written down first: the copy at
+every change (B1), only where bench players alone left (B2), both (B3). All passed; B1 was chosen, 1.2908, −0.017 [−0.019, −0.015]
+(B3 within 0.001, not converged). Every kind of change gained. `scripts/fit_change.py 2026-12-26_starter_copy --against
+2026-12-25_together` stored it, not in service: its 2023-24 score equals the experiment's, and on 2024-25 it scores 1.3151
+against 1.3286, −0.014 [−0.015, −0.012], first exits −0.007 [−0.009, −0.006]. The largest copy weight is rest (+3.8): a starter
+comes back on his own clock. The 28 weights follow the pairs' 20 (`change.STARTER`, 188 in all); the solver's step limit is
+now 2,000, as the first fit took 973.
 
 ## A player's standing, given who is available (22 and 23 December 2026)
 

@@ -80,7 +80,8 @@ def main() -> int:
     law.report.update(chart=name, fitted_to=SPLITS[-1][3], left_out=dict(left_out))
     to.mkdir(parents=True); law.save(to / "change.json")
     (to / "parity.json").write_text(json.dumps(dict(about="changes of 2024-25: each bench player's inputs (change.BASE), the pair inputs (change.TOGETHER, "
-                                                          "pairs not listed are zero), the regimes of the change and the chance under change.json; chances add up to k", changes=parity(law, te)), indent=1))
+                                                          "pairs not listed are zero), the regimes of the change and the chance under change.json; a player whose input started is 1 adds "
+                                                          "the starter copy (change.STARTER) to his weights; chances add up to k", changes=parity(law, te)), indent=1))
     weights = version_dir(name) / "chart.json"
     provenance.write(to, spoke="nba_depth_chart", output="change", version=a.version, scores=scores, settings=law.report,
                      inputs=inputs.described() + inputs.described_actions() + [dict(name=f"artifacts/chart/{name}/chart.json", sha256=provenance.file_sha256(weights))])

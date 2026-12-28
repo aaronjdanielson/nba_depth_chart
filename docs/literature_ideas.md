@@ -9,12 +9,94 @@ model's simulated games.
 
 | | idea | source | status |
 |---|---|---|---|
-| 1 | pairs who come in together | set-choice models with pair terms | kept: `2026-12-25_together` (−0.033 on 2024-25; `docs/method.md`) |
+| 1 | pairs who come in together (1b: separate weights for starters on the bench, `2026-12-26_starter_copy`, −0.014 on 2024-25) | set-choice models with pair terms | kept: `2026-12-25_together` (−0.033 on 2024-25; `docs/method.md`); in the rotation model, −0.005 against the score version at observed changes, level in complete games |
 | 2 | blend chart versions (stacking) | Yao, Vehtari, Simpson and Gelman 2018 | not kept: no form beat the chart in service on 2023-24 |
 | 3 | context effects for who starts | Seshadri, Peysakhovich and Ugander 2019; Tomlinson and Benson 2021 | not kept: at most −0.0007 on 2023-24, interval across zero |
 | 4 | each player's clock (timing of changes) | the rotation model's backtest | not taken: the rotation model already has each player's minute profile |
 | 5 | the whole five's roles (log-determinant) | Gartrell, Paquet and Koenigstein 2019 | not kept: −0.0021 on 2023-24, interval just across zero |
 | 6 | standing that drifts; copying recent fives | Glickman 1993; Benson, Kumar and Tomkins 2018 | not kept: no gain on 2023-24 |
+| 7 | a learned energy for who starts (a pair network beside the chart's inputs) | energy-based models; neural set functions | kept: N2, −0.0128 on 2023-24 and −0.0247 on 2024-25; stored as `2026-12-28_pair_net` (`net.py`), in service since 28 December 2026 |
+
+## 1a. The pairs version with the score version's weights when one player comes in (26 December 2026)
+
+**Why.** In the rotation model's in-game step, `2026-12-25_together` is worse than `2026-12-25_margin` at changes where one
+player comes in (+0.0043 on 2024-25, its build notes 5.45). A single entrant has no pair term, so the loss is from the player
+weights, refitted beside the pairs. A hybrid would use the score version's weights when one comes in and the pairs version's
+when two or more do.
+
+**Rule.** Kept if, on 2023-24 (both laws fitted to 2018-19 to 2022-23, as in their experiments), the hybrid's log loss less
+the pairs version's has a 90% interval (games resampled) below zero. 2024-25 is not used to choose.
+
+**Result.** It is not kept. When one comes in (30,462 changes), the pairs version is no worse than the score version on
+2023-24: −0.0004 [−0.0010, +0.0002]. So the hybrid less the pairs version is +0.0003 [−0.0001, +0.0007] overall. When two
+or more come in, the pairs gain is −0.0914 [−0.0978, −0.0848] and the hybrid keeps it.
+
+| one comes in, by who left and who came | changes | pairs less score version |
+|---|---|---|
+| bench player for a bench player | 2,853 | −0.068 |
+| bench player for a starter | 12,893 | +0.002 |
+| starter for a starter | 4,937 | −0.003 |
+| starter for a bench player | 9,779 | +0.018 |
+
+The single-entrant weights trade a starter's return (worse) against bench-for-bench changes (better). Holding them at the
+score version's would give up both. The rotation model's one-out loss on 2024-25 is also partly its own step's refitted
+coefficients (its 5.45). A fix aimed at a starter's return would be a new form, to be chosen on 2023-24 like the others.
+
+## 1b. Separate weights for a starter coming back (26 December 2026)
+
+**Why.** Section 1a found that, with one player coming in, the pairs version is worse than the score version when a starter
+comes back for a bench player (+0.018 on 2023-24) and better when a bench player replaces a bench player (−0.068). One set
+of player weights serves both. Whether a bench player started the game is known before the change (`started` among his
+inputs), so the 28 inputs can carry a second copy of their weights for players who started.
+
+**Forms**, each the pairs version (P2 of `together_exp.py`, the form of `2026-12-25_together`) with a copy of the 28 player
+inputs times `started`:
+
+- B1: the starter copy, the same at every change
+- B2: the starter copy at changes where only bench players left (where a starter comes back for a bench player)
+- B3: both
+
+The copies get the regime copies' ridge (1e-5).
+
+**Rule, written down before fitting.** Fitted to 2018-19 to 2022-23 on the pairs experiment's events and scored on 2023-24.
+Among B1 to B3 whose log loss less P2's has a 90% interval (games resampled, 2000) below zero, take the lowest, preferring the
+simpler (B1 < B2 < B3) within 0.001 of it. Its first-exit difference from P2 must have a 90% upper bound of +0.002 or less.
+Reported, not gated: by who came in (starter for a bench player, bench player for a bench player, and the rest) and by how
+many came in. If one is chosen, it is fitted to 2018-19 to 2023-24 and confirmed once on 2024-25, against `2026-12-25_together`,
+only when it is packaged.
+
+**Result (26 December 2026).** Fitted to 2018-19 to 2022-23 (221,320 changes), scored on 2023-24 (46,052). A check with
+no copies (B0) gave P2's loss on every change exactly (1.3078).
+
+| form | log loss | less P2 | 90% interval | set right | first exits |
+|---|---|---|---|---|---|
+| P2 (the pairs version's form) | 1.3078 | | | 56.7% | |
+| B1 | 1.2908 | −0.0169 | [−0.0185, −0.0154] | 57.3% | −0.0069 [−0.0084, −0.0054] |
+| B2 | 1.3023 | −0.0054 | [−0.0063, −0.0046] | 56.9% | +0.0001 |
+| B3 | 1.2901 | −0.0177 | [−0.0193, −0.0160] | 57.2% | −0.0084 |
+
+All three pass. B3 is lowest, but B1 is within 0.001 of it and simpler, so **B1 is chosen**. B3 also stopped at the solver's
+1,000 steps without converging. Its first exits improve, well inside the bound.
+
+B1 less P2, by who came in (one player in / all changes):
+
+| who came in | one in | all |
+|---|---|---|
+| starter for a bench player | −0.0079 [−0.0101, −0.0057] | −0.0093 |
+| bench player for a bench player | −0.0287 [−0.0386, −0.0192] | −0.0404 |
+| bench player for a starter | −0.0045 | −0.0101 |
+| starter for a starter | −0.0415 | −0.0447 |
+| mixed | | −0.0168 |
+
+Every kind improves, including those 1a found worse. With one player in the gain is −0.0138; with two or more, −0.0230.
+The bench-for-bench gain of the pairs is kept and grows. The largest starter copies: rest +3.81 (a starter comes back on his
+rest clock far more than a bench player does), late score gap for a starter −2.28, minutes left in his budget −2.19, share
+played −2.14, late minutes +1.68, five fouls +1.60, recent minutes +1.50, foul trouble −1.16.
+
+**Packaged and confirmed (26 December 2026): `2026-12-26_starter_copy`, not in service.** `change.STARTER`, 28 weights after
+the pairs' 20 (188 in all). Its 2023-24 score equals the experiment's (1.2908). On 2024-25, under a rule written down before the
+fit, it scores 1.3151 against 1.3286 for `2026-12-25_together`: −0.0136 [−0.0151, −0.0120], first exits −0.0074 [−0.0088,
+−0.0059]. The rotation model's reader needs the starter copy (its weights times `started`); a trial table adds a `starter` block.
 
 ## 2. Blend chart versions
 
@@ -219,3 +301,70 @@ context from the other available players, the five's roles, a standing that drif
 inputs already say most of what such models add, and what is left in who starts is mainly what no input here knows (a
 coach's plans, a late scratch, a matchup choice). The role volume (−0.0021) is the one worth another try, built into the
 walk with shooting from three. A player's clock carries real signal but is already in the rotation model as its templates.
+
+## 7. A learned energy for who starts (27 December 2026)
+
+The chart is an energy-based model: $P(F \mid A) \propto \exp u(F)$ over every five $F$ of the available players $A$, with
+$u$ linear in the chart's inputs. This idea keeps that energy and adds a small network $g(F)$ to it, to find interactions the
+inputs do not spell out. $x_j$ is a player's starting-order, missing-starter and position inputs (39), standardized on the
+fit's seasons; $q_{ij}$ the chart's four pair inputs (`experiments/neural_energy.py`).
+
+**Forms**, each M0 with:
+
+- N1, player net: $g(F) = \sum_{j \in F} a^\top \tanh(W x_j + b)$, 16 hidden units;
+- N2, N1 and a pair net: $+ \sum_{i<j \in F} c^\top \tanh\big(P\,[x_i + x_j,\ x_i \odot x_j,\ q_{ij}] + e\big)$, 8 hidden units;
+- N3, N1 and a five net: $+\ d^\top \tanh\big(R \sum_{j \in F} \tanh(V x_j + f) + h\big)$, 8 and 8 hidden units.
+
+Exact likelihood over every five, L-BFGS-B with the exact gradient, from M0's fit (the networks' output weights at zero, the
+rest drawn with seed 0), at most 3,000 steps; the chart's ridge on the linear weights.
+
+**Rule, written down before scoring.** Each form's network penalty is $\lambda \in \{10^{-2}, 10^{-3}\}$, the one with the lower
+log loss on 2022-23 when fitted to 2018-19 to 2021-22. Fitted to 2018-19 to 2022-23 with it and scored on 2023-24 against M0,
+a form passes if the 90% interval of its difference (games resampled) is below zero; the chosen form is the first of N1, N2,
+N3 that passes and is within 0.001 of the best that passes. Only the chosen form is fitted to 2018-19 to 2023-24 and scored on
+2024-25, and kept if its interval there is below zero too. Nothing goes in service from this log.
+
+**Result (28 December 2026).** Every form took $\lambda = 10^{-2}$: at $10^{-3}$ each overfits 2022-23 (N1 0.9449, N2 1.0046,
+N3 1.0003, against 0.9174 for M0; N1 at $10^{-2}$ 0.9072, N2 0.9063, N3 0.9086). Fitted to 2018-19 to 2022-23 and scored on
+2023-24 (2,460 games); M0 0.8712, five right 76.8%:
+
+| form | log loss | less M0 | 90% interval | changed | unchanged | five right | steps | time |
+|---|---|---|---|---|---|---|---|---|
+| N1 | 0.8652 | −0.0059 | [−0.0116, −0.0003] | −0.0087 | −0.0009 | 76.8% | 436 | 6 min |
+| N2 | 0.8584 | −0.0128 | [−0.0252, −0.0012] | −0.0122 | −0.0139 | 77.3% | 1,611 | 42 min |
+| N3 | 0.8680 | −0.0031 | [−0.0090, 0.0024] | −0.0047 | −0.0002 | 76.9% | 322 | 33 min |
+
+N1 and N2 pass; N2 is best by more than 0.001, so N2 is chosen. Fitted to 2018-19 to 2023-24 and scored on 2024-25 (2,460
+games), against M0 fitted to the same seasons (1.1016, five right 70.8%):
+
+| form | log loss | less M0 | 90% interval | changed | unchanged | five right |
+|---|---|---|---|---|---|---|
+| N2 | 1.0768 | −0.0247 | [−0.0377, −0.0118] | −0.0237 [−0.0411, −0.0056] | −0.0269 [−0.0415, −0.0123] | 70.9% |
+
+N2 is kept. It is the largest gain in who starts since the last game's five was added, and it holds where the available
+players changed and where they did not. It comes from the chances more than from the top five: the five right moves by a
+tenth of a point, the log loss by two to three hundredths, so the pair network makes the chart surer where it is right and
+less sure where it is wrong. The player network alone (N1) gains in changed games only, and a network over the whole five
+(N3) adds little; what the linear energy misses is mostly between two players. The 2024-25 fit stopped at 3,000 steps
+without converging (178 minutes); a longer fit could do a little better or worse. Two fits on 2022-23 were run again with
+Apple's BLAS on one thread after it crashed under five processes; the others used its threads.
+
+To use it, the chart would store the network's weights beside its own, and the rotation model's reader, which recomputes
+the stored starting chances, would need the network's formula. Whether to package it is the user's decision.
+
+**Packaged (28 December 2026).** On the user's word, `scripts/fit.py --form pair_net` stored `2026-12-28_pair_net` (`nba_depth_chart/net.py`;
+the network under `net` in `chart.json`). Its fit equals the confirmed one: the same objective, 0.9353699, and 1.0768 on 2024-25. It is
+not in service. The rotation model's reader computes the networks, and it and the game engine (B0) are to score it on 2024-25 against
+the release in service: player minutes and points, spread, totals and win/loss.
+
+**Downstream and in service (28 December 2026).** With only its opening law refitted on the chart (`mem_hub1225_v1w_dnp_s0_pn`), the
+rotation model forecast the opening five of the 1,038 games of 2024-25 from 1 February with log loss 1.1796 against 1.2106. Over 517
+of those games, 40 draws each, its error in player minutes fell by 0.236 minutes (90% interval 0.025 to 0.449) and its whole-game CRPS
+by 0.169 (0.021 to 0.316); it was better by sign on 16 of 17 measures, clearly on 6, and clearly worse on none. Through it, the game
+engine (B0, 260 games) was level on spread (margin CRPS −0.061, se 0.076), total (−0.020, se 0.045), winners and minutes. Player points
+are not scored by either. The user put the chart in service on 28 December 2026.
+
+**What the fit did.** Fitted together, the network took over most of the linear weights' work: the penalty took the player network's
+output weights to about 1e-8, the largest linear weight fell from 4.5 to 0.13, and the linear part of a player's score (`priority`)
+varies a quarter as much within a team-game (sd 0.63 against 2.65). The pair network sees each player through $h_i + h_j$ in four pairs
+of every five, so it carries his own record as well as the pair's.

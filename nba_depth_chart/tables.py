@@ -9,6 +9,9 @@ entries        one row per team and ordered pair (who goes out, who comes in), b
 history_replacements, history_own
                one row per game, team and ordered pair of its available players, and per available player: the entry law's scores
                before every game, for a reader who replays who comes in during the game (``in_game_tables``); only with an entry law
+state_history_current, state_history_replacements
+               ``current`` and ``replacements`` as they stood before every past team-game (``state_walk``, ``state_tables``), for a
+               reader who replays past games from another available set than the one that played; written by scripts/state_history.py
 
 In ``current`` and ``replacements`` the available players are those of the team's last game. The opponent is not known, so its
 terms are left out. A player who has changed teams since is on the old team's list until they are listed by the new one.
@@ -22,18 +25,21 @@ The terms of the whole five need no column of their own: a reader has them from 
 and from which fives started the season's earlier games (``started`` in the earlier rows of ``history``)."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import numpy as np
 import pandas as pd
 
 from nba_depth_chart import entry as E
 from nba_depth_chart.chart import Chart, five_context, priority_inputs, projected_build
 from nba_depth_chart.games import HEIGHT_IN, POSITIONS
-from nba_depth_chart.history import PAIR_STATS, History, Row
+from nba_depth_chart.history import PAIR_STATS, History, Row, walk
 from nba_depth_chart.replacement import CONSTANTS, PAIR_HISTORY, VACANCY, _apart_edge, pair_inputs, pair_rates, rates, vacancy_inputs
 
 KEYS = {"history": ["game_id", "team_id", "person_id"], "current": ["team_id", "person_id"], "replacements": ["team_id", "out_person_id", "in_person_id"],
         "history_pairs": ["game_id", "team_id", "person_id_a", "person_id_b"], "entries": ["team_id", "out_person_id", "in_person_id"],
-        "history_replacements": ["game_id", "team_id", "out_person_id", "in_person_id"], "history_own": ["game_id", "team_id", "person_id"]}
+        "history_replacements": ["game_id", "team_id", "out_person_id", "in_person_id"], "history_own": ["game_id", "team_id", "person_id"],
+        "state_history_current": ["game_id", "team_id", "person_id"], "state_history_replacements": ["game_id", "team_id", "out_person_id", "in_person_id"]}
 IN_GAME = ["fill", "plays_more", "apart", "depth_edge_directed", "fills", "openings"]       # float32 in history_replacements
 
 
@@ -46,7 +52,9 @@ def start_probabilities(chart: Chart, r: Row, available: np.ndarray, opponent_bu
         pair = pair_inputs(r.feats, r.roles, r.pairs, chart.constants)
     if five is None and len(chart.five):
         five = five_context(r.feats, r.roles, r.past)
-    lp, Z = chart.log_probs(chart.scores(r.feats, r.roles, r.pairs, available, opponent_build, r.members, r.past), r.roles, available, pair, five)
+    v = vacancy_inputs(r.feats, r.roles, r.pairs, available, r.members, r.past, chart.constants)
+    lp, Z = chart.log_probs(chart.scores(r.feats, r.roles, r.pairs, available, opponent_build, r.members, r.past, v), r.roles, available, pair, five,
+                            chart.net_inputs(r.feats, r.roles, v))
     return np.exp(lp) @ Z
 
 
@@ -113,6 +121,38 @@ def current_tables(chart: Chart, rows: list[Row]) -> tuple[pd.DataFrame, pd.Data
     return pd.concat(cur, ignore_index=True), pd.concat(rep, ignore_index=True)
 
 
+def state_walk(games, history: History, seasons) -> Iterator[tuple[Row | None, Row]]:
+    """(state, row) for every team-game of the walk (``history.walk``), in its order; ``row`` is the walk's row of the game.
+
+    ``state`` is what ``current`` and ``replacements`` would hold on the morning of the game over the game's own list: the team's
+    history after its last game (its game_id and date), the available players those of that game, as in ``next_rows``. The list is
+    the game's, known before it (who is listed says nothing of who plays), so that a player who joined the team since has his own
+    rows and one who left has none; where the list is the last game's, the state is exactly what was published that morning.
+    ``None`` for a season not in ``seasons``, and for a team's first game of a season, which has no state of its own season."""
+    last: dict[int, Row] = {}
+    for r in walk(games, history):
+        p = last.get(r.team_id); s = None
+        if r.season in seasons and p is not None and p.season == r.season:
+            s = Row(p.game_id, r.team_id, 0, r.season, p.date, r.members, np.isin(r.members, p.members[p.available]), r.feats, r.roles, r.pairs, past=r.past)
+        last[r.team_id] = r
+        yield s, r
+
+
+def state_cut(state: Row, r: Row) -> Row:
+    """The state before ``r``'s game with that game's available players: the walk's row of the game, without its result.
+    ``history_table`` of it is the game's ``history`` rows."""
+    return Row(r.game_id, r.team_id, r.opponent, r.season, r.date, state.members, r.available, state.feats, state.roles, state.pairs, r.started, state.past)
+
+
+def state_tables(chart: Chart, pairs: list[tuple[Row, Row]]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(state_history_current, state_history_replacements) of (state, row) pairs of ``state_walk``: ``current_tables`` of each state,
+    keyed by the game it precedes (game_id, game_date)."""
+    cur, rep = [], []
+    for s, r in pairs:
+        c, x = current_tables(chart, [s]); cur.append(c.assign(game_id=r.game_id, game_date=r.date)); rep.append(x.assign(game_id=r.game_id, game_date=r.date))
+    return pd.concat(cur, ignore_index=True), pd.concat(rep, ignore_index=True)
+
+
 def entries_table(entry: E.Entry, chart: Chart, rows: list[Row]) -> pd.DataFrame:
     """For every team's next game (``next_rows``) and ordered pair of its list (out, in):
 
@@ -135,7 +175,9 @@ def entries_table(entry: E.Entry, chart: Chart, rows: list[Row]) -> pd.DataFrame
         if r.available.sum() >= 5:
             two = pair_inputs(r.feats, r.roles, r.pairs, chart.constants) if chart.pair_history else None
             five = five_context(r.feats, r.roles, r.past) if len(chart.five) else None
-            lp, Z = chart.log_probs(chart.scores(r.feats, r.roles, r.pairs, r.available, None, r.members, r.past), r.roles, r.available, two, five)
+            v = vacancy_inputs(r.feats, r.roles, r.pairs, r.available, r.members, r.past, chart.constants)
+            lp, Z = chart.log_probs(chart.scores(r.feats, r.roles, r.pairs, r.available, None, r.members, r.past, v), r.roles, r.available, two, five,
+                                    chart.net_inputs(r.feats, r.roles, v))
             top = Z[int(np.argmax(lp))].astype(bool)
         c = E.counted(r.feats, r.roles, r.pairs, entry.constants); bench = np.flatnonzero(r.available & ~top)
         for a in np.flatnonzero(top) if len(bench) else []:
@@ -200,7 +242,7 @@ def check(tables: dict[str, pd.DataFrame]) -> None:
     for name, d in tables.items():
         if d.duplicated(KEYS[name]).any():
             raise ValueError(f"{name}: repeated keys")
-    for name, by in (("history", ["game_id", "team_id"]), ("current", ["team_id"])):
+    for name, by in (("history", ["game_id", "team_id"]), ("current", ["team_id"]), ("state_history_current", ["game_id", "team_id"])):
         if name not in tables:
             continue
         s = tables[name].groupby(by).p_start.agg(lambda x: x.sum(min_count=1)).dropna()

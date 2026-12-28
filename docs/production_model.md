@@ -6,11 +6,11 @@ The depth chart in service: what it computes, how it was trained, and every lear
 
 | | |
 |---|---|
-| version | `2026-12-22_last_game` |
-| in service since | 2026-12-22 22:31 UTC |
-| decided | the team's last game (who started its second half, the minutes, the margin, starts in a row), shapes of the clock's inputs, terms of the whole five and numbers of its own, with who could play corrected (dnp_reason_out): on 2024-25 log loss 1.102 against 1.229 for 2026-12-20_depth_edge counted the same way and 1.183 for the corrected chart of recent play (-0.082, 90% interval -0.097 to -0.067); most likely five right 70.8%; the user's decision of 22 December 2026 |
-| weights | `artifacts/chart/2026-12-22_last_game/chart.json`, sha256 `8f5e9d878578e76b02cb7032823511b06d2d6d13f99922a5c53145a797f13012` |
-| fitted | 2026-12-22 19:41 UTC, code `62bd349e6b4a` on commit `539151c` with uncommitted changes |
+| version | `2026-12-28_pair_net` |
+| in service since | 2026-12-28 21:56 UTC |
+| decided | a player network and a pair network beside the linear energy of 2026-12-22_last_game, refitted with it (net.py; docs/literature_ideas.md, idea 7, form N2, chosen on 2023-24 under a rule written before scoring): on 2024-25 log loss 1.0768 against 1.1016 (-0.025, 90% interval -0.038 to -0.012), five right 70.9% against 70.8%; with the rotation model's opening law refitted on it, its opening five 1.1796 against 1.2106 from 1 February 2025 and player minutes error -0.24 min (90% -0.45 to -0.03) over 517 games, and Building B0's spread, total and winners level over 260 games; the player network's weights fell to about 1e-8, so the gain is the pair network's; the user's decision of 28 December 2026 |
+| weights | `artifacts/chart/2026-12-28_pair_net/chart.json`, sha256 `50ddeb1f232035e0f5930fd5aa89afe09b351ff6e9b64937e115ec21fa25022a` |
+| fitted | 2026-12-28 19:24 UTC, code `311e08dea95d` on commit `d574e24` with uncommitted changes |
 | environment | Python 3.11.14; numpy 2.4.3, pandas 3.0.1, pyarrow 23.0.1, scipy 1.17.1 |
 
 Charts in service before it:
@@ -19,6 +19,7 @@ Charts in service before it:
 |---|---|---|
 | `2026-12-19_replacement` | 2026-12-20 04:03 UTC | first version of this spoke, nothing reads it yet: recent minutes and the replacement history, log loss 1.375 against 1.479 on 2024-25 |
 | `2026-12-20_depth_edge` | 2026-12-20 21:05 UTC | the pair's own history (depth edge, conflict, lift) and the start rate in earlier games like tonight's: log loss 1.284 against 1.375 on 2024-25; the user's decision of 20 December 2026 |
+| `2026-12-22_last_game` | 2026-12-22 22:31 UTC | the team's last game (who started its second half, the minutes, the margin, starts in a row), shapes of the clock's inputs, terms of the whole five and numbers of its own, with who could play corrected (dnp_reason_out): on 2024-25 log loss 1.102 against 1.229 for 2026-12-20_depth_edge counted the same way and 1.183 for the corrected chart of recent play (-0.082, 90% interval -0.097 to -0.067); most likely five right 70.8%; the user's decision of 22 December 2026 |
 
 ## What it computes
 
@@ -27,7 +28,7 @@ For a team's available players $A$ and its opponent $O$, every five $S \subseteq
 ```math
 \begin{aligned}
 P(S \mid A, O) &= \frac{\exp u(S)}{\sum_{B \subseteq A,\ |B| = 5} \exp u(B)} \\
-u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in S} \phi_{ij} + \psi(S)
+u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in S} \phi_{ij} + \psi(S) + \nu(S)
 \end{aligned}
 ```
 
@@ -37,90 +38,93 @@ u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in 
 v_i(A) &= \textstyle\sum_k w^{\text{vacancy}}_k\, z_{ik}(A) && \text{8 inputs} \\
 m_i(O) &= \textstyle\sum_k w^{\text{opponent}}_k\, b_{ik}\, (\delta_{O,k} - \bar\delta_k) && \text{3 inputs} \\
 \phi_{ij} &= \textstyle\sum_k w^{\text{pair}}_k\, c_{ijk} && \text{7 inputs} \\
-\psi(S) &= \textstyle\sum_k w^{\text{five}}_k\, f_k(S) && \text{13 inputs}
+\psi(S) &= \textstyle\sum_k w^{\text{five}}_k\, f_k(S) && \text{13 inputs} \\
+\nu(S) &= \textstyle\sum_{j \in S} a^\top \tanh(W h_j + b) + \sum_{i < j \in S} c^\top \tanh\bigl(P\,[h_i + h_j,\ h_i \odot h_j,\ q_{ij}] + e\bigr) && \text{two networks}
 \end{aligned}
 ```
 
-Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to start is the sum of the probabilities of the fives that hold them; the chances of the available players add up to five. Only differences between players count: there is no intercept. $b_i$ is (guard, big, height) of player $i$ and $\delta_O$ the same of the opponent's available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) $m_i$ is left out. $\psi(S)$ scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how often it started the season's earlier games.
+Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to start is the sum of the probabilities of the fives that hold them; the chances of the available players add up to five. Only differences between players count: there is no intercept. $b_i$ is (guard, big, height) of player $i$ and $\delta_O$ the same of the opponent's available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) $m_i$ is left out. $\psi(S)$ scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how often it started the season's earlier games. $\nu(S)$ is a learned energy beside the linear one (`net.py`): a player network with 16 hidden units and a pair network with 8. $h_j$ holds player $j$'s 42 inputs, scaled: his priority inputs, his vacancy inputs and his roles (the five positions as 0 or 1 and his height); $q_{ij}$ is the pair's own history (`depth_edge_starters`, `depth_edge_other`, `conflict`, `lift`), unscaled. The player network's part counts in his score, and so in the cut of a long list below.
 
-Only the weights and δ̄ are learned from data, once, and every team, player and pair shares them. The inputs are counted, not learned: each player's record and the edges of the team's replacement graph (who has come in for whom during games and who started more often when another was out, who stands behind whom, conflict and lift) are computed again before every game from the earlier games, with the fixed numbers below. No player or pair has a parameter of its own.
+Only the weights, the networks and δ̄ are learned from data, once, and every team, player and pair shares them. The inputs are counted, not learned: each player's record and the edges of the team's replacement graph (who has come in for whom during games and who started more often when another was out, who stands behind whom, conflict and lift) are computed again before every game from the earlier games, with the fixed numbers below. No player or pair has a parameter of its own.
 
 ## How it was trained
 
 1. **Openings.** Every regular-season team-game of 2018-19 to 2023-24 whose rotation is known in every second and that had five starters: 14,117. For each, the inputs of every available player as they stood before the game, and the five that started. The inputs come from one walk through the games in date order; all rows of a date are written before any result of that date is read. A player was not available if the official inactive list named them or the box score marked them DND, NWT or INACTIVE, or DNP for a reason other than the coach's decision (injury or illness, rest, suspension, personal reasons, a trade). Anyone who played was available (`games.rosters`, `dnp_reason_out` true).
 2. **Objective.** All 59 weights at once, by penalised maximum likelihood: minimise Σ_g −log P(S_g | A_g, O_g) + (λ/2)‖w‖², λ = 0.01. The likelihood is exact (every five of every available set) and convex, so the optimum is unique.
 3. **Solver.** `scipy.optimize.minimize`, L-BFGS-B, from w = 0 with the exact gradient; maxiter 20000, ftol 1e-13, gtol 1e-08 (the settings in `chart.py`, with the most steps of the form in `scripts/fit.py`); the objective is divided by the number of openings. It converged in 681 steps: the penalised loss per opening at the optimum is 0.9792810.
-4. **Not iterated.** δ̄ (`opponent_mean`) is the mean over the fitted openings of a team's own projected build: guards, bigs and height of its available players, weighted by their long start rates. It centres the opponent term and is not penalised.
-5. **Scored** once on the openings of 2024-25 (below). Later seasons are forecast and not scored.
-6. **Reproduce.** The fit is deterministic: on 20 December 2026, refitting the forms of the stored charts of 19 and 20 December returned their weights exactly. With this repository's code:
+4. **Networks.** From that chart, its linear weights and the networks' 1,424 weights at once, by the same exact likelihood (`net.fit`): the networks' output weights start at zero, so the fit starts at the chart above, and their other weights are drawn with seed 0 (normal, sd 1/√fan-in). The networks' weights carry the penalty λ = 0.01, the linear weights the ridge above. The inputs are scaled by the mean and standard deviation of the fitted openings' available players (not iterated). The solver stops at 3,000 steps, the form chosen and confirmed: it had not converged there, after 3,000 steps, at a penalised loss per opening of 0.9353699. Chosen and confirmed as in `docs/literature_ideas.md`, idea 7.
+5. **Not iterated.** δ̄ (`opponent_mean`) is the mean over the fitted openings of a team's own projected build: guards, bigs and height of its available players, weighted by their long start rates. It centres the opponent term and is not penalised.
+6. **Scored** once on the openings of 2024-25 (below). Later seasons are forecast and not scored.
+7. **Reproduce.** The fit is deterministic: on 20 December 2026, refitting the forms of the stored charts of 19 and 20 December returned their weights exactly. With this repository's code:
 
 ```python
 from nba_depth_chart import chart as C
 from nba_depth_chart.build import Inputs
-k = C.Chart.load("artifacts/chart/2026-12-22_last_game/chart.json").constants          # the chart's own numbers
+k = C.Chart.load("artifacts/chart/2026-12-28_pair_net/chart.json").constants          # the chart's own numbers
 rows, _ = Inputs.read("2025-07-01").walk(dnp_reason_out=True, constants=k); ops = C.openings(rows, k)
 chart = C.fit([o for o in ops if o.season <= 2024], constants=k, maxiter=20000)
+from nba_depth_chart import net; chart = net.fit([o for o in ops if o.season <= 2024], chart)
 ```
 
-`scripts/fit.py <new version>` does the same for the full form of the code (28 priority, 8 vacancy, 7 pair and 13 five inputs, with the numbers chosen on 22 December 2026), and `--form recent_play`, `--form depth_edge` or `--plain` for the earlier forms; it scores the chart and stores it as a new version. `scripts/promote.py` puts a version in service, only when the user decides.
+`scripts/fit.py <new version>` does the same for the full form of the code (28 priority, 8 vacancy, 7 pair and 13 five inputs, with the numbers chosen on 22 December 2026), `--form pair_net` for it with the networks, and `--form recent_play`, `--form depth_edge` or `--plain` for the earlier forms; it scores the chart and stores it as a new version. `scripts/promote.py` puts a version in service, only when the user decides.
 
 ## Learned parameters
 
-59 weights and the 3 numbers of δ̄: 62 numbers learned from the data. A weight multiplies its input in the law above. The inputs overlap, so a weight is the effect of its input with the others held fixed. 'Exact' is the value stored in `chart.json`, to the last digit.
+59 linear weights, the networks' 1,424 weights, the 3 numbers of δ̄ and the networks' 84 scaling numbers: 1,570 numbers learned from the data. A linear weight multiplies its input in the law above. The inputs overlap, so a weight is the effect of its input with the others held fixed. 'Exact' is the value stored in `chart.json`, to the last digit.
 
 ### Priority θ_i: the player's own record, the same whoever else is available (28)
 
 | | name in chart.json | input | weight | exact |
 |---:|---|---|---:|---|
-| 1 | `start_long_logit` | log-odds of the long start rate (time constant 25 games), the rate kept within 0.01 and 0.99 | +0.290 | `+0.2902565183685002` |
-| 2 | `start_short` | short start rate (time constant 5 games) | +0.730 | `+0.7300021637374522` |
-| 3 | `minutes_long_48` | long average of minutes a game, divided by 48 | +0.835 | `+0.8348478706864075` |
-| 4 | `played_long` | long share of available games in which the player played | +0.635 | `+0.634613772983584` |
-| 5 | `returning` | 1 if the player missed at least one of this team's games since their last available one | -1.840 | `-1.8395814805601338` |
-| 6 | `new_team` | 1 if their last available game was for another team | -0.997 | `-0.9966302327671392` |
-| 7 | `prev_started` | 1 if they started the team's last game with a complete rotation | +0.435 | `+0.43522313781565425` |
-| 8 | `local_rate` | ℓ: the share of this season's available games with the team that they started | +1.517 | `+1.5174975005270905` |
-| 9 | `local_rate_x_games` | ℓ · min(n, 10) / 10, where n is the number of games ℓ rests on | -1.082 | `-1.0824394675278837` |
-| 10 | `started_last2` | 1 if they started both of the team's last two games this season | +0.206 | `+0.2058650193619187` |
-| 11 | `minutes_short_48` | short average of minutes a game, divided by 48 | +2.354 | `+2.3543452821622965` |
-| 12 | `game_score_short_10` | game score per 36 minutes, time constant 5 games, pulled toward the league's rate by 60 minutes; divided by 10 | +0.421 | `+0.42054576589075293` |
-| 13 | `plus_minus_long_10` | plus-minus per 48 minutes, time constant 25 games, pulled toward zero by 300 minutes; divided by 10 | +0.415 | `+0.41542804851208853` |
-| 14 | `plus_minus_short_10` | the same with time constant 5 games; divided by 10 | +0.069 | `+0.06879709715949814` |
-| 15 | `promoted_half` | 1 if they did not start the team's last complete game and were on court when its second half began | +0.926 | `+0.9257152908083616` |
-| 16 | `pulled_half` | 1 if they started it and were not on court when its second half began | -1.088 | `-1.0882434984755793` |
-| 17 | `minutes_starter_10` | for a starter of the last complete game: their minutes in it less the long average, divided by 10 | +0.328 | `+0.32752376419242574` |
-| 18 | `minutes_reserve_10` | the same for a player who was available for it and did not start it | +0.203 | `+0.20271103709919436` |
-| 19 | `margin_starter_10` | for a starter of the last complete game: the team's margin in its last game, within ±30, divided by 10 | +0.282 | `+0.2816069298717759` |
-| 20 | `start_run_log` | for a starter of the last complete game: log(1 + the starts in a row, this season, up to it) | +0.446 | `+0.44552402742444797` |
-| 21 | `returning_x_start_long_logit` | returning × the log-odds of the long start rate | +0.018 | `+0.017902849475448745` |
-| 22 | `returning_x_minutes_short_48` | returning × the short average of minutes / 48 | +4.504 | `+4.504242501456488` |
-| 23 | `new_team_x_minutes_long_48` | new_team × the long average of minutes / 48 | +4.466 | `+4.466275186803671` |
-| 24 | `start_long_logit_above_-2` | the log-odds of the long start rate above −2 (zero below) | -0.200 | `-0.19956051832586108` |
-| 25 | `start_long_logit_above_0` | the log-odds of the long start rate above 0 | -0.031 | `-0.0310449347891869` |
-| 26 | `start_long_logit_above_2` | the log-odds of the long start rate above 2 | +0.727 | `+0.7265843966726269` |
-| 27 | `minutes_long_48_above_0.25` | the long average of minutes / 48 above 0.25 (12 minutes) | -1.156 | `-1.1564088745290488` |
-| 28 | `minutes_long_48_above_0.5` | the long average of minutes / 48 above 0.5 (24 minutes) | +2.292 | `+2.291867639362189` |
+| 1 | `start_long_logit` | log-odds of the long start rate (time constant 25 games), the rate kept within 0.01 and 0.99 | +0.083 | `+0.0832775762460846` |
+| 2 | `start_short` | short start rate (time constant 5 games) | +0.024 | `+0.023912732439002563` |
+| 3 | `minutes_long_48` | long average of minutes a game, divided by 48 | +0.018 | `+0.018198108404204615` |
+| 4 | `played_long` | long share of available games in which the player played | +0.008 | `+0.007936169741566131` |
+| 5 | `returning` | 1 if the player missed at least one of this team's games since their last available one | -0.011 | `-0.011290725299657084` |
+| 6 | `new_team` | 1 if their last available game was for another team | -0.002 | `-0.00224475350572658` |
+| 7 | `prev_started` | 1 if they started the team's last game with a complete rotation | +0.026 | `+0.025882712012417014` |
+| 8 | `local_rate` | ℓ: the share of this season's available games with the team that they started | +0.021 | `+0.02074783805079751` |
+| 9 | `local_rate_x_games` | ℓ · min(n, 10) / 10, where n is the number of games ℓ rests on | -0.004 | `-0.004486377499020909` |
+| 10 | `started_last2` | 1 if they started both of the team's last two games this season | +0.042 | `+0.04183033435046503` |
+| 11 | `minutes_short_48` | short average of minutes a game, divided by 48 | +0.013 | `+0.012533733398748022` |
+| 12 | `game_score_short_10` | game score per 36 minutes, time constant 5 games, pulled toward the league's rate by 60 minutes; divided by 10 | +0.037 | `+0.03722586220356159` |
+| 13 | `plus_minus_long_10` | plus-minus per 48 minutes, time constant 25 games, pulled toward zero by 300 minutes; divided by 10 | +0.029 | `+0.02947049003937194` |
+| 14 | `plus_minus_short_10` | the same with time constant 5 games; divided by 10 | +0.020 | `+0.019660842098030845` |
+| 15 | `promoted_half` | 1 if they did not start the team's last complete game and were on court when its second half began | -0.012 | `-0.012317634888696223` |
+| 16 | `pulled_half` | 1 if they started it and were not on court when its second half began | -0.006 | `-0.006367109089321837` |
+| 17 | `minutes_starter_10` | for a starter of the last complete game: their minutes in it less the long average, divided by 10 | +0.017 | `+0.016817976535580956` |
+| 18 | `minutes_reserve_10` | the same for a player who was available for it and did not start it | -0.068 | `-0.06792771028094284` |
+| 19 | `margin_starter_10` | for a starter of the last complete game: the team's margin in its last game, within ±30, divided by 10 | +0.011 | `+0.011356770791058762` |
+| 20 | `start_run_log` | for a starter of the last complete game: log(1 + the starts in a row, this season, up to it) | +0.132 | `+0.13212251738946595` |
+| 21 | `returning_x_start_long_logit` | returning × the log-odds of the long start rate | +0.034 | `+0.034285292493959056` |
+| 22 | `returning_x_minutes_short_48` | returning × the short average of minutes / 48 | +0.002 | `+0.002100088049864258` |
+| 23 | `new_team_x_minutes_long_48` | new_team × the long average of minutes / 48 | -0.002 | `-0.002152461374411558` |
+| 24 | `start_long_logit_above_-2` | the log-odds of the long start rate above −2 (zero below) | +0.043 | `+0.04254865026931458` |
+| 25 | `start_long_logit_above_0` | the log-odds of the long start rate above 0 | +0.052 | `+0.05220112091651275` |
+| 26 | `start_long_logit_above_2` | the log-odds of the long start rate above 2 | +0.040 | `+0.039596108354806835` |
+| 27 | `minutes_long_48_above_0.25` | the long average of minutes / 48 above 0.25 (12 minutes) | +0.016 | `+0.015875991548193934` |
+| 28 | `minutes_long_48_above_0.5` | the long average of minutes / 48 above 0.5 (24 minutes) | +0.006 | `+0.005629219593071988` |
 
 ### Vacancy v_i(A): who steps in for tonight's missing starters (8)
 
 | | name in chart.json | input | weight | exact |
 |---:|---|---|---:|---|
-| 1 | `place_open` | o_j | +0.826 | `+0.826443431702195` |
-| 2 | `fills_missing` | o_j · log of the mean over D of fill(i → j): how often j has taken their place | +0.146 | `+0.14561952218664298` |
-| 3 | `filled_by_missing` | o_j · log of the mean over D of fill(j → i): how often they have taken j's place | +0.268 | `+0.26794569399062035` |
-| 4 | `starts_gained_missing` | sum over D of gain(i → j): how much more often j started the games they missed | +0.680 | `+0.6796191239312186` |
-| 5 | `starts_gained_returning` | sum over the players back from an absence of their short start rate × gain(i → j): what j may give back | -0.740 | `-0.74020758079398` |
-| 6 | `starts_like_context` | n / (n + 1) · (k / n − ℓ_j): how much more often j started the season's earlier games with the same core players available | +1.313 | `+1.313141659095727` |
-| 7 | `first_game_back` | a starter's first game back: starts / (games + 1) over their last ten available games before the absence | +0.846 | `+0.8457617649697599` |
-| 8 | `behind_missing` | sum over D of apart · fill · plays_more (i → j): how far j stands directly behind the missing | +1.838 | `+1.8384349587376085` |
+| 1 | `place_open` | o_j | -0.020 | `-0.019931486786162068` |
+| 2 | `fills_missing` | o_j · log of the mean over D of fill(i → j): how often j has taken their place | +0.023 | `+0.023344033265752222` |
+| 3 | `filled_by_missing` | o_j · log of the mean over D of fill(j → i): how often they have taken j's place | +0.007 | `+0.007495775389430806` |
+| 4 | `starts_gained_missing` | sum over D of gain(i → j): how much more often j started the games they missed | +0.010 | `+0.00980984740782911` |
+| 5 | `starts_gained_returning` | sum over the players back from an absence of their short start rate × gain(i → j): what j may give back | +0.026 | `+0.025640710942261433` |
+| 6 | `starts_like_context` | n / (n + 1) · (k / n − ℓ_j): how much more often j started the season's earlier games with the same core players available | +0.004 | `+0.003536115008173818` |
+| 7 | `first_game_back` | a starter's first game back: starts / (games + 1) over their last ten available games before the absence | -0.006 | `-0.006093036639879337` |
+| 8 | `behind_missing` | sum over D of apart · fill · plays_more (i → j): how far j stands directly behind the missing | -0.009 | `-0.008585562927844504` |
 
 ### Opponent m_i(O): position and height against the opponent's projected starters (3)
 
 | | name in chart.json | input | weight | exact |
 |---:|---|---|---:|---|
-| 1 | `guard_x_guards` | 1 for a guard (either guard step) × the opponent's projected guards less δ̄₁ | +0.062 | `+0.061932563630613315` |
-| 2 | `big_x_bigs` | 1 for a big (either big step) × the opponent's projected bigs less δ̄₂ | +0.785 | `+0.7854023837782788` |
-| 3 | `height_x_height` | the player's scaled height × the opponent's projected height less δ̄₃ | +0.122 | `+0.12202505292462798` |
+| 1 | `guard_x_guards` | 1 for a guard (either guard step) × the opponent's projected guards less δ̄₁ | +0.026 | `+0.026382741945219758` |
+| 2 | `big_x_bigs` | 1 for a big (either big step) × the opponent's projected bigs less δ̄₂ | +0.044 | `+0.04426574670140322` |
+| 3 | `height_x_height` | the player's scaled height × the opponent's projected height less δ̄₃ | +0.113 | `+0.11303181492819006` |
 
 δ̄ (`opponent_mean`):
 
@@ -134,31 +138,226 @@ chart = C.fit([o for o in ops if o.season <= 2024], constants=k, maxiter=20000)
 
 | | name in chart.json | input | weight | exact |
 |---:|---|---|---:|---|
-| 1 | `same_position` | 1 for two players at one listed position | -0.077 | `-0.07653897602433309` |
-| 2 | `two_bigs` | 1 for two bigs | -0.644 | `-0.6443227276565461` |
-| 3 | `two_guards` | 1 for two guards | -0.187 | `-0.18714225086888703` |
-| 4 | `depth_edge_starters` | the depth edge of two players who both started the team's last game | +0.444 | `+0.4442723436116702` |
-| 5 | `depth_edge_other` | the depth edge of any other pair | -2.216 | `-2.2155037228017425` |
-| 6 | `conflict` | closeness of their positions × (apart_ij + apart_ji): alike, and seldom on court together | -0.357 | `-0.35696668754422733` |
-| 7 | `lift` | log of (seconds together + 150) / (seconds together expected from their minutes + 150) | +0.215 | `+0.2145526262502552` |
+| 1 | `same_position` | 1 for two players at one listed position | -0.046 | `-0.04559667742509926` |
+| 2 | `two_bigs` | 1 for two bigs | -0.203 | `-0.20313087402457655` |
+| 3 | `two_guards` | 1 for two guards | -0.143 | `-0.1431141772922821` |
+| 4 | `depth_edge_starters` | the depth edge of two players who both started the team's last game | +0.026 | `+0.02568412957218605` |
+| 5 | `depth_edge_other` | the depth edge of any other pair | -0.369 | `-0.36942534229441365` |
+| 6 | `conflict` | closeness of their positions × (apart_ij + apart_ji): alike, and seldom on court together | -0.347 | `-0.34666866926912593` |
+| 7 | `lift` | log of (seconds together + 150) / (seconds together expected from their minutes + 150) | +0.092 | `+0.09228837132538394` |
 
 ### Five ψ(S): the five as a whole (13)
 
 | | name in chart.json | input | weight | exact |
 |---:|---|---|---:|---|
-| 1 | `height_change` | −(the five's summed scaled height less that of the team's last five)²; zero unless all of the last five are listed | +0.089 | `+0.0893248320171262` |
-| 2 | `times_started` | log(1 + the times this five started the season's earlier complete games) | +0.149 | `+0.1490048551742552` |
-| 3 | `makeup_g3_b1` | 1 for a five of 3 guards and 1 big (either guard step, either big step), against two guards and a big | +0.171 | `+0.17065748627661873` |
-| 4 | `makeup_g2_b2` | 1 for a five of 2 guards and 2 bigs (either guard step, either big step), against two guards and a big | +0.175 | `+0.17548371988370853` |
-| 5 | `makeup_g3_b2` | 1 for a five of 3 guards and 2 bigs (either guard step, either big step), against two guards and a big | +0.853 | `+0.8533344655444594` |
-| 6 | `makeup_g4_b1` | 1 for a five of 4 guards and 1 big (either guard step, either big step), against two guards and a big | +0.504 | `+0.5038772265808185` |
-| 7 | `makeup_g2_b0` | 1 for a five of 2 guards and 0 bigs (either guard step, either big step), against two guards and a big | +0.071 | `+0.07129492452307565` |
-| 8 | `makeup_g3_b0` | 1 for a five of 3 guards and 0 bigs (either guard step, either big step), against two guards and a big | -0.214 | `-0.21385624806829648` |
-| 9 | `makeup_g1_b1` | 1 for a five of 1 guard and 1 big (either guard step, either big step), against two guards and a big | -0.114 | `-0.11411908553736934` |
-| 10 | `makeup_g1_b2` | 1 for a five of 1 guard and 2 bigs (either guard step, either big step), against two guards and a big | -0.166 | `-0.16614877561055683` |
-| 11 | `makeup_g4_b0` | 1 for a five of 4 guards and 0 bigs (either guard step, either big step), against two guards and a big | +0.065 | `+0.065160446445946` |
-| 12 | `makeup_g2_b3` | 1 for a five of 2 guards and 3 bigs (either guard step, either big step), against two guards and a big | +1.452 | `+1.4515398676532725` |
-| 13 | `makeup_other` | 1 for any other make-up | +0.053 | `+0.05321303330086419` |
+| 1 | `height_change` | −(the five's summed scaled height less that of the team's last five)²; zero unless all of the last five are listed | +0.076 | `+0.07562115436832335` |
+| 2 | `times_started` | log(1 + the times this five started the season's earlier complete games) | +0.116 | `+0.11580136850606822` |
+| 3 | `makeup_g3_b1` | 1 for a five of 3 guards and 1 big (either guard step, either big step), against two guards and a big | +0.022 | `+0.021757853554598` |
+| 4 | `makeup_g2_b2` | 1 for a five of 2 guards and 2 bigs (either guard step, either big step), against two guards and a big | -0.110 | `-0.11043929927585898` |
+| 5 | `makeup_g3_b2` | 1 for a five of 3 guards and 2 bigs (either guard step, either big step), against two guards and a big | +0.069 | `+0.06901247658193896` |
+| 6 | `makeup_g4_b1` | 1 for a five of 4 guards and 1 big (either guard step, either big step), against two guards and a big | +0.018 | `+0.018166380035575715` |
+| 7 | `makeup_g2_b0` | 1 for a five of 2 guards and 0 bigs (either guard step, either big step), against two guards and a big | +0.005 | `+0.0046681963053423715` |
+| 8 | `makeup_g3_b0` | 1 for a five of 3 guards and 0 bigs (either guard step, either big step), against two guards and a big | -0.135 | `-0.13492479942155042` |
+| 9 | `makeup_g1_b1` | 1 for a five of 1 guard and 1 big (either guard step, either big step), against two guards and a big | -0.012 | `-0.011907173919173024` |
+| 10 | `makeup_g1_b2` | 1 for a five of 1 guard and 2 bigs (either guard step, either big step), against two guards and a big | -0.067 | `-0.06710301279585487` |
+| 11 | `makeup_g4_b0` | 1 for a five of 4 guards and 0 bigs (either guard step, either big step), against two guards and a big | -0.033 | `-0.033115345716974005` |
+| 12 | `makeup_g2_b3` | 1 for a five of 2 guards and 3 bigs (either guard step, either big step), against two guards and a big | +0.018 | `+0.017773693708049407` |
+| 13 | `makeup_other` | 1 for any other make-up | -0.067 | `-0.06745982995289548` |
+
+### Networks (1,424)
+
+In `chart.json` under `net`. A player's inputs $x_j$ are scaled as $h_j = (x_j - \text{mean}) / \text{scale}$:
+
+| | input | meaning | mean | scale |
+|---:|---|---|---|---|
+| 1 | `start_long_logit` | log-odds of the long start rate (time constant 25 games), the rate kept within 0.01 and 0.99 | `-0.58084346544218` | `+2.6437554659902056` |
+| 2 | `start_short` | short start rate (time constant 5 games) | `+0.40073055268982144` | `+0.32469187653153053` |
+| 3 | `minutes_long_48` | long average of minutes a game, divided by 48 | `+0.40069115713773107` | `+0.20293640685277106` |
+| 4 | `played_long` | long share of available games in which the player played | `+0.849743868719056` | `+0.19834480902304752` |
+| 5 | `returning` | 1 if the player missed at least one of this team's games since their last available one | `+0.057829759584145546` | `+0.23342124687038654` |
+| 6 | `new_team` | 1 if their last available game was for another team | `+0.007379156425685793` | `+0.08558448735700225` |
+| 7 | `prev_started` | 1 if they started the team's last game with a complete rotation | `+0.3715173602282679` | `+0.48321031785070717` |
+| 8 | `local_rate` | ℓ: the share of this season's available games with the team that they started | `+0.3701011484187886` | `+0.425180792876605` |
+| 9 | `local_rate_x_games` | ℓ · min(n, 10) / 10, where n is the number of games ℓ rests on | `+0.34294002679202756` | `+0.40615692375039264` |
+| 10 | `started_last2` | 1 if they started both of the team's last two games this season | `+0.31958075543125125` | `+0.46631416039971596` |
+| 11 | `minutes_short_48` | short average of minutes a game, divided by 48 | `+0.40043882840814266` | `+0.17040619591117104` |
+| 12 | `game_score_short_10` | game score per 36 minutes, time constant 5 games, pulled toward the league's rate by 60 minutes; divided by 10 | `+1.3180717043996395` | `+0.2463587946220091` |
+| 13 | `plus_minus_long_10` | plus-minus per 48 minutes, time constant 25 games, pulled toward zero by 300 minutes; divided by 10 | `-0.02019306683045122` | `+0.347347497040722` |
+| 14 | `plus_minus_short_10` | the same with time constant 5 games; divided by 10 | `-0.001063784177440124` | `+0.1859433628948508` |
+| 15 | `promoted_half` | 1 if they did not start the team's last complete game and were on court when its second half began | `+0.007006243466960477` | `+0.08340956791309352` |
+| 16 | `pulled_half` | 1 if they started it and were not on court when its second half began | `+0.004333700596095715` | `+0.0656880478872554` |
+| 17 | `minutes_starter_10` | for a starter of the last complete game: their minutes in it less the long average, divided by 10 | `+0.1005485762986663` | `+0.38775624948334364` |
+| 18 | `minutes_reserve_10` | the same for a player who was available for it and did not start it | `-0.0946041738913074` | `+0.5390107653986803` |
+| 19 | `margin_starter_10` | for a starter of the last complete game: the team's margin in its last game, within ±30, divided by 10 | `+0.0029804785716303723` | `+0.8557440422842607` |
+| 20 | `start_run_log` | for a starter of the last complete game: log(1 + the starts in a row, this season, up to it) | `+0.9846314794896401` | `+1.4442871630368865` |
+| 21 | `returning_x_start_long_logit` | returning × the log-odds of the long start rate | `-0.03272783457055474` | `+0.6918572206425491` |
+| 22 | `returning_x_minutes_short_48` | returning × the short average of minutes / 48 | `+0.02133363828725295` | `+0.09693184802326124` |
+| 23 | `new_team_x_minutes_long_48` | new_team × the long average of minutes / 48 | `+0.0024358117947927602` | `+0.03270633958527738` |
+| 24 | `start_long_logit_above_-2` | the log-odds of the long start rate above −2 (zero below) | `+1.8714300810709033` | `+2.191790188466944` |
+| 25 | `start_long_logit_above_0` | the log-odds of the long start rate above 0 | `+0.9142850934076777` | `+1.4381700931276649` |
+| 26 | `start_long_logit_above_2` | the log-odds of the long start rate above 2 | `+0.3259646698227423` | `+0.6325134048134029` |
+| 27 | `minutes_long_48_above_0.25` | the long average of minutes / 48 above 0.25 (12 minutes) | `+0.18120839298213118` | `+0.16350260285469148` |
+| 28 | `minutes_long_48_above_0.5` | the long average of minutes / 48 above 0.5 (24 minutes) | `+0.043958507329456796` | `+0.0701123970797765` |
+| 29 | `place_open` | o_j | `+0.16448851597593017` | `+0.370718281297508` |
+| 30 | `fills_missing` | o_j · log of the mean over D of fill(i → j): how often j has taken their place | `-0.4044820520886477` | `+0.9985744385069246` |
+| 31 | `filled_by_missing` | o_j · log of the mean over D of fill(j → i): how often they have taken j's place | `-0.3149904283793415` | `+0.770459021058448` |
+| 32 | `starts_gained_missing` | sum over D of gain(i → j): how much more often j started the games they missed | `+0.010894565382515294` | `+0.09317683310526802` |
+| 33 | `starts_gained_returning` | sum over the players back from an absence of their short start rate × gain(i → j): what j may give back | `+0.016337802962533697` | `+0.1245030454804975` |
+| 34 | `starts_like_context` | n / (n + 1) · (k / n − ℓ_j): how much more often j started the season's earlier games with the same core players available | `+0.001267251129116315` | `+0.09753514073676346` |
+| 35 | `first_game_back` | a starter's first game back: starts / (games + 1) over their last ten available games before the absence | `+0.015806424273243493` | `+0.10512234106150564` |
+| 36 | `behind_missing` | sum over D of apart · fill · plays_more (i → j): how far j stands directly behind the missing | `+0.015711944329500068` | `+0.048563506790237285` |
+| 37 | `PG` | 1 if he is listed as a point guard | `+0.37056812724242166` | `+0.48295692387073896` |
+| 38 | `SG` | 1 if listed as a shooting guard | `+0.13275136310986807` | `+0.33930581884506383` |
+| 39 | `SF` | 1 if listed as a small forward | `+0.2925502161200102` | `+0.45493360742906347` |
+| 40 | `PF` | 1 if listed as a power forward | `+0.11660875215413735` | `+0.32095350297989406` |
+| 41 | `C` | 1 if listed as a center | `+0.08752154137356273` | `+0.2825978081466974` |
+| 42 | `height` | height, scaled | `+0.10274967661189872` | `+0.9949501654934956` |
+
+The penalty has taken the player network's output weights $a$ to at most 2e-08 in size, so its part of a player's score is under 3e-07: it adds nothing, and the gain over the linear chart is the pair network's.
+
+**Player network** (42 inputs × 16 hidden units). $W$, a row for each input and a number for each hidden unit, then $b$ and $a$:
+
+```text
+start_long_logit               -6.977104508787004e-10 +6.371763333319868e-10 +4.2379459032100767e-10 -5.436391147327722e-10 +3.012757520701355e-10 +4.1469928247119246e-12 +3.1526044186173675e-10 +4.376362725618446e-10 +3.171183049493612e-10 -4.2737360638888296e-10 +3.3136289813696124e-10 -1.003644397423066e-10 +3.5462187979479336e-10 +3.26602250508235e-10 -7.369205921980743e-10 -3.2072176344871733e-10
+start_short                    -1.8134915837196347e-10 +2.236878731873501e-10 +5.903391699626162e-10 -1.5716333474420383e-10 -1.50557469538495e-10 +4.356302625256287e-11 -1.9003753294875457e-10 -3.955931420492458e-11 -8.415579616471619e-11 +1.309099296267471e-10 -1.3705057115437753e-10 +4.045756551127665e-11 -4.922572093347311e-11 -1.3781966209089722e-10 -8.780821313203476e-11 -6.406803842891631e-10
+minutes_long_48                +7.73487561980296e-09 -7.77193669077483e-09 -1.382624324496596e-08 +7.46990037568624e-09 -3.7429302324096164e-09 +8.419612388004544e-11 -2.7971640099690702e-09 -4.803771533032358e-09 -3.892387662255724e-09 +4.5428642289014344e-09 -3.926796448511287e-09 +1.0648288546455007e-09 -5.137792128592123e-09 -3.880488299790324e-09 +7.092012614967275e-09 +6.230000232388176e-09
+played_long                    +1.407748406736493e-09 -1.32707787848936e-09 -4.199826742464105e-09 +1.2530006573689597e-09 -6.194900915201918e-10 +2.8640348939198e-11 -4.91663731722375e-10 -7.82974322752888e-10 -6.180136400542774e-10 +7.747074216383044e-10 -6.903725731593421e-10 +1.4412729185145344e-10 -9.11500450760346e-10 -6.837474833861711e-10 +1.1754847927079387e-09 +7.207221285067652e-10
+returning                      -3.9493052272714855e-09 +3.709529575028679e-09 +8.927326241225846e-09 -3.4898382203590542e-09 +1.871078142833685e-09 -1.1429723933812043e-10 +1.4794672223560745e-09 +2.3357839346940753e-09 +1.9372216671141933e-09 -2.210828675452616e-09 +2.0657837690584277e-09 -5.919056511705118e-10 +2.4537933094188677e-09 +1.963676382081057e-09 -3.709396546603519e-09 -2.7580553185153966e-09
+new_team                       +1.4355524534960913e-09 -1.669979611523582e-09 -2.1885688653117237e-09 +1.6683081311087686e-09 -9.78581729566282e-10 +3.803327913819201e-11 -7.108721136904235e-10 -9.444266103911665e-10 -9.651636803823748e-10 +1.1079864481655141e-09 -9.278355265621007e-10 +3.1466476733596043e-10 -1.1251246170768203e-09 -9.407562623084287e-10 +1.3147504788504374e-09 +2.8980797600822174e-09
+prev_started                   +1.0946874205665608e-09 -1.1169517797468319e-09 -3.2030630597844796e-09 +1.0292457373801837e-09 -7.5287071940076e-10 +6.117248617943614e-11 -6.395213968914736e-10 -9.411986597736042e-10 -7.127154522650481e-10 +8.218373892856411e-10 -8.185067972394276e-10 +2.6993913961224244e-10 -9.601961972071395e-10 -7.90295854024093e-10 +1.1551435486216287e-09 +9.971792037223698e-10
+local_rate                     +2.562047026582631e-09 -2.4626541211568867e-09 -3.7074403253909035e-09 +2.3403718015547716e-09 -1.1243605747309728e-09 +4.307623697805499e-11 -9.133558561443547e-10 -1.4875952839278603e-09 -1.1831695144502632e-09 +1.470311218546582e-09 -1.2624187463450527e-09 +2.87802947684208e-10 -1.6474085703757644e-09 -1.2613305802478687e-09 +2.358856211982234e-09 +1.6426838914613979e-09
+local_rate_x_games             -2.869009823628848e-09 +2.8802337067074525e-09 +4.551897840019467e-09 -2.741122151139214e-09 +1.3198721776599283e-09 +1.727485365259411e-11 +9.441071838063204e-10 +1.7992935567899991e-09 +1.4183179455140665e-09 -1.5591406335134143e-09 +1.330681496266665e-09 -2.820464229077829e-10 +1.889000030736918e-09 +1.3805563204933938e-09 -2.5827298157593575e-09 -2.447169450964599e-09
+started_last2                  +8.55386667366837e-10 -7.987593454460331e-10 -1.8261409132510944e-09 +7.712601442977454e-10 -5.269841747460801e-10 +3.589427523411526e-11 -4.31000179736841e-10 -5.880342575562121e-10 -5.237522938198945e-10 +5.687297565302521e-10 -5.243926660892697e-10 +9.690162341170212e-11 -6.13008605602195e-10 -5.293232382861752e-10 +7.835108626353916e-10 +4.272788507437642e-10
+minutes_short_48               +2.4180157139755727e-09 -2.4015257786494638e-09 -4.6054837446684595e-09 +2.199645121036241e-09 -1.1130390683853235e-09 +9.337137807205639e-12 -9.242392194905479e-10 -1.546639756392374e-09 -1.1357796673366666e-09 +1.4473575654274794e-09 -1.2134073989025636e-09 +3.5459487947329066e-10 -1.5733706278007505e-09 -1.220753668587895e-09 +2.1705551462508784e-09 +1.2064622843344965e-09
+game_score_short_10            +1.0292009838494084e-08 -1.021646628292361e-08 -2.000565902127737e-08 +9.762838906525485e-09 -4.844554858086401e-09 +7.459892527858236e-11 -3.6577658625281485e-09 -6.326914098644138e-09 -5.057785888266296e-09 +5.8916839176504784e-09 -5.1877042724855425e-09 +1.3797362204621116e-09 -6.679967323210483e-09 -5.066443683038775e-09 +9.688540967575917e-09 +6.14802692293953e-09
+plus_minus_long_10             +2.871895359625815e-08 -2.8761924870831806e-08 -5.253820800865187e-08 +2.750416204720443e-08 -1.3824198375400966e-08 +4.0353852375538867e-10 -1.0445868812240646e-08 -1.7871756473628046e-08 -1.4264322964301844e-08 +1.652557027649112e-08 -1.4692030574367191e-08 +3.942814149672761e-09 -1.8823305283653643e-08 -1.4298581783703085e-08 +2.6438080183750276e-08 +2.29610530261945e-08
+plus_minus_short_10            +3.670082758446367e-08 -3.71273879731235e-08 -6.491095468241087e-08 +3.555858321527699e-08 -1.7499962365318073e-08 +5.382994473040068e-10 -1.3081281517333525e-08 -2.294438530153615e-08 -1.8112735401393534e-08 +2.1166640487624835e-08 -1.8661340287244996e-08 +4.899480364361082e-09 -2.4297179668861856e-08 -1.8223732241859444e-08 +3.3966421127589426e-08 +3.136522921968114e-08
+promoted_half                  +3.6677487738482237e-09 -3.6168912889640597e-09 -8.98351972691851e-09 +3.552166953612665e-09 -1.960233349244165e-09 +3.973587816751688e-11 -1.4662912880114002e-09 -2.4722150447131322e-09 -1.9357322769660956e-09 +2.3081666747972838e-09 -2.051912056244627e-09 +5.359299419333234e-10 -2.619048333362533e-09 -1.975925365102775e-09 +3.3939982964125586e-09 +3.2837629793859676e-09
+pulled_half                    +1.3671162559730916e-08 -1.410071733032217e-08 -1.8969547867520264e-08 +1.3714980065224534e-08 -6.949047259611427e-09 +1.7929729954011142e-10 -5.157856292043616e-09 -9.142439120788526e-09 -7.219818046522525e-09 +8.463203528427415e-09 -7.437631923170086e-09 +1.8959226190325543e-09 -9.689461622157525e-09 -7.266532494614096e-09 +1.2783732115749851e-08 +1.641168405650504e-08
+minutes_starter_10             -1.6878374738430314e-08 +1.7171296670539005e-08 +2.4570393648095584e-08 -1.6486329243633796e-08 +8.223597158823805e-09 -2.6347629777571104e-10 +6.109890113331576e-09 +1.086354717291254e-08 +8.592544947361598e-09 -9.979980389098679e-09 +8.807619822635322e-09 -2.221865987710902e-09 +1.1469023362343791e-08 +8.52307489586223e-09 -1.558972676997757e-08 -1.6190025157694072e-08
+minutes_reserve_10             +6.5372816349603945e-09 -6.6949706808100404e-09 -8.52745108266777e-09 +6.37953311966152e-09 -3.144404510840137e-09 +8.584406897491236e-11 -2.32451734037521e-09 -4.139977566123527e-09 -3.1640971451572945e-09 +3.794798970107629e-09 -3.341630105099879e-09 +8.122617649609684e-10 -4.528647512266572e-09 -3.2293094742905774e-09 +6.322634178881456e-09 +7.048008252237375e-09
+margin_starter_10              +2.6956235616290663e-08 -2.742752009213606e-08 -4.4507560319811526e-08 +2.6198143426745257e-08 -1.2561626803222881e-08 +3.874322157079763e-10 -9.382836421557868e-09 -1.6693734443765427e-08 -1.3073318179955307e-08 +1.5359466574607367e-08 -1.3502438801483573e-08 +3.4073835366085983e-09 -1.765976719749747e-08 -1.3054776876179223e-08 +2.4741790758781954e-08 +2.4532834544785733e-08
+start_run_log                  +3.266851182995103e-09 -3.1996070975055113e-09 -7.568208987539448e-09 +2.987831829288896e-09 -1.6742797525007575e-09 +5.489551069101512e-11 -1.3679769682109626e-09 -2.095988036719034e-09 -1.688599838789528e-09 +1.9419514996472033e-09 -1.7462452368811913e-09 +5.223276620168194e-10 -2.2231072127982374e-09 -1.7622293268952613e-09 +3.0181399560861845e-09 +2.1964952115829648e-09
+returning_x_start_long_logit   -1.2782693556068288e-08 +1.3231469321288818e-08 +1.8385462091021556e-08 -1.2682341048061573e-08 +6.192157357901699e-09 -1.9561455643843522e-10 +4.580935387014316e-09 +8.070989180746253e-09 +6.359980072916592e-09 -7.468063210515892e-09 +6.56108871653385e-09 -1.7828347046766612e-09 +8.614948218580892e-09 +6.399026584490546e-09 -1.1689783566722625e-08 -1.3572217295853713e-08
+returning_x_minutes_short_48   -7.324040224523135e-09 +7.290790572019386e-09 +1.4578924601470196e-08 -7.173942014096094e-09 +3.472252956500348e-09 -1.2500367625401373e-10 +2.6511537578865015e-09 +4.4940090621329165e-09 +3.5458162193511717e-09 -4.210077123061879e-09 +3.6834519168636037e-09 -1.0299526311530868e-09 +4.7917812154869524e-09 +3.6526196905666007e-09 -6.792450449393499e-09 -7.358607064880237e-09
+new_team_x_minutes_long_48     -1.670133633375764e-08 +1.6920365980169737e-08 +2.783599758937779e-08 -1.6156697849323853e-08 +7.677034414719976e-09 -2.8624002525836004e-10 +5.653739037508709e-09 +1.0305648068643155e-08 +7.917541894387336e-09 -9.421283304701135e-09 +8.18462092666147e-09 -2.1806936414517743e-09 +1.0930471672688519e-08 +7.973977214437847e-09 -1.5403730944263244e-08 -1.38202707601512e-08
+start_long_logit_above_-2      -1.6625340876437236e-09 +1.6244071803862882e-09 +2.5552585154250205e-09 -1.4456336851107887e-09 +7.298428576554074e-10 +3.439146612190901e-11 +4.997098880976144e-10 +9.003206108875451e-10 +7.694363935095678e-10 -8.288999074425964e-10 +7.732025179702277e-10 -1.5684984121449604e-10 +9.56631556787914e-10 +6.843042051866917e-10 -1.4998485095140357e-09 -7.616649299911124e-10
+start_long_logit_above_0       -7.560044130629468e-09 +7.623053609224151e-09 +1.2081192131153431e-08 -7.262454222047307e-09 +3.521007811494145e-09 -1.0292862343337462e-10 +2.6725741858436224e-09 +4.651153363801426e-09 +3.66575839368478e-09 -4.328726561743679e-09 +3.804862239488877e-09 -9.927761738333726e-10 +5.007247181564043e-09 +3.662455715634669e-09 -6.818392724783741e-09 -6.861540661483948e-09
+start_long_logit_above_2       -4.2058168270943134e-09 +4.245035878993024e-09 +6.467829235369777e-09 -3.954279232479518e-09 +1.9432672517684485e-09 -4.503271195547719e-11 +1.4290096799489886e-09 +2.6375721015358803e-09 +2.0360052610302082e-09 -2.3942396355032847e-09 +2.1004394938323686e-09 -5.407747926159656e-10 +2.7249189123429668e-09 +1.9570370388392114e-09 -3.802431677313236e-09 -4.154193060884431e-09
+minutes_long_48_above_0.25     +6.5837208072105325e-09 -6.594520687761233e-09 -1.1567805141167193e-08 +6.336845201524712e-09 -3.255217236242161e-09 +1.2762960470456394e-10 -2.4127929885181876e-09 -4.182736430974744e-09 -3.2343281047296688e-09 +3.83722986398933e-09 -3.471167375049761e-09 +8.974576452295494e-10 -4.371198082938605e-09 -3.36681467768704e-09 +6.118605740597078e-09 +5.189136427181611e-09
+minutes_long_48_above_0.5      +6.075129102682435e-09 -5.99538340692389e-09 -9.31299183723956e-09 +5.787879404066631e-09 -2.9654767881766623e-09 +9.660332747942618e-11 -2.277498427758493e-09 -3.890708137739201e-09 -3.001968198204244e-09 +3.559103215311437e-09 -3.151253155483658e-09 +8.596789172906303e-10 -4.023046702720315e-09 -2.9945060335287824e-09 +5.661700211543123e-09 +4.5937186007340145e-09
+place_open                     +5.655999441667873e-09 -5.463564173355426e-09 -7.035754040185027e-09 +5.369842376653869e-09 -2.5543734850876487e-09 +7.096582297571502e-11 -1.8849963832972098e-09 -3.4133662183769975e-09 -2.669340944021026e-09 +3.160137435381756e-09 -2.7233806421219947e-09 +7.83477303686478e-10 -3.665388420097162e-09 -2.7344612816580827e-09 +5.059522411200153e-09 +4.132802104168618e-09
+fills_missing                  -2.568360911173922e-09 +2.734648136399365e-09 +3.2005595826643295e-09 -2.5782381322506084e-09 +1.192451223880805e-09 -5.1679591099752184e-11 +8.003215609407997e-10 +1.5675371269924658e-09 +1.2668434619602072e-09 -1.4197378730590261e-09 +1.3014516144792796e-09 -2.9198088328280983e-10 +1.6804217945331268e-09 +1.2565821298556533e-09 -2.314961426006362e-09 -2.6371470028588115e-09
+filled_by_missing              -5.059511047159207e-09 +5.0517239655207745e-09 +6.85917483251066e-09 -4.827697990719366e-09 +2.3965907191721144e-09 -1.3993844685810557e-10 +1.7266002028149366e-09 +3.1150713063616534e-09 +2.540658722767021e-09 -2.911189851973243e-09 +2.5030397818426403e-09 -7.05929028586005e-10 +3.3229309873771868e-09 +2.4789300245436455e-09 -4.664409198356925e-09 -4.081524104171167e-09
+starts_gained_missing          -2.08546363379892e-08 +2.100089879732147e-08 +3.896248706442088e-08 -1.9774843963884057e-08 +9.719266952975321e-09 -3.0505503375369673e-10 +7.363928234676241e-09 +1.259880014261546e-08 +1.0004919389989205e-08 -1.1692094275438002e-08 +1.0343425805697104e-08 -2.607572866785689e-09 +1.3326476110565577e-08 +1.0052876367517912e-08 -1.915069724042459e-08 -1.767057823740548e-08
+starts_gained_returning        +1.0691206833396894e-08 -1.069210551575495e-08 -1.6191534419246323e-08 +1.0381275805467018e-08 -5.645151739441825e-09 +2.460711593156683e-10 -4.3711282674976164e-09 -7.206477578954404e-09 -5.8475883912590005e-09 +6.7011847362798365e-09 -6.006824596067927e-09 +1.6525361603136948e-09 -7.5156980214275e-09 -5.910223760570371e-09 +1.0342091070627025e-08 +8.980611445922958e-09
+starts_like_context            -3.663590932042887e-09 +4.009867550693338e-09 +8.258429871266118e-09 -3.6169296930966986e-09 +1.4712627825929568e-09 +2.2200239361275993e-11 +1.2005707536432136e-09 +2.0648889705487223e-09 +1.5264776870126862e-09 -1.8435000196442925e-09 +1.6176417106152886e-09 -4.3763952690081395e-10 +2.184889199559329e-09 +1.5609009802994998e-09 -3.068056368388237e-09 -4.406504752233398e-09
+first_game_back                -1.4597652775236179e-08 +1.4874866200290388e-08 +2.5423149054035183e-08 -1.4218283253551047e-08 +6.734900222473578e-09 -2.1272560028935658e-10 +4.938660810730767e-09 +8.89917706051524e-09 +6.922345604242062e-09 -8.161614864489494e-09 +7.136424287625668e-09 -1.7723006558378104e-09 +9.412871350400312e-09 +6.91945975410395e-09 -1.3274920053559985e-08 -1.3474972599775296e-08
+behind_missing                 +6.236926235869377e-09 -5.906954970107473e-09 -1.0415446752733642e-08 +5.90711038249385e-09 -3.107467240176807e-09 +6.266284821476562e-11 -2.1475462948176855e-09 -3.901374395740574e-09 -3.1294117129875495e-09 +3.6351383355518755e-09 -3.1326930945394367e-09 +9.132967031228068e-10 -4.205437683026588e-09 -3.1451166464968837e-09 +5.959668021219004e-09 +1.5197777104164178e-09
+PG                             +2.2890413488455497e-10 -2.331965586908953e-10 -1.3555525343576241e-09 +2.3049334340261933e-10 -2.1748279525293635e-10 -3.1059338529830605e-11 -1.5868066249722522e-10 -2.967457022072781e-10 -2.872989540861664e-10 +2.8286241180169696e-10 -2.687401187999714e-10 +4.8455414820912305e-11 -3.349228998836169e-10 -2.3469856321637774e-10 +3.016037777803141e-10 +2.3283367657752875e-10
+SG                             +2.575139377418367e-09 -2.60501383877026e-09 -3.3215649174812977e-09 +2.4102850565319405e-09 -9.187149504092365e-10 -4.5002239907564047e-11 -7.065751103670433e-10 -1.2657571713783776e-09 -9.434017477579737e-10 +1.0717966500679034e-09 -9.967732034675205e-10 +3.2585051936349797e-10 -1.3720719297712185e-09 -9.211757782865008e-10 +2.233505605666676e-09 +1.9912794143579037e-09
+SF                             -5.888523676418057e-09 +5.717449431482605e-09 +9.143848001204734e-09 -5.492442928085603e-09 +2.9438158635488447e-09 -1.2843167042982446e-10 +2.2118323306331208e-09 +3.740799422083244e-09 +2.964536687870324e-09 -3.567854445785185e-09 +3.1326818449153474e-09 -7.520591730919712e-10 +4.0089259175015685e-09 +3.075159656938813e-09 -5.392749475301483e-09 -3.9109168554902155e-09
+PF                             +2.8438584872002016e-10 -1.8720293844955045e-10 +1.0034532054066199e-09 +1.480365314543251e-10 -4.353874160376086e-10 +4.8629077379429015e-11 -4.5149296667268135e-10 -4.3855789568382847e-10 -3.951589173920401e-10 +4.4058041473041256e-10 -4.2165537218184497e-10 +1.911989818324001e-10 -3.2292833509626564e-10 -4.4051771271684513e-10 +3.5269227545724275e-10 -1.0866382677209164e-09
+C                              +5.531565213697945e-09 -5.630973359683415e-09 -9.526259696551772e-09 +5.243347017646216e-09 -2.779096078722467e-09 +9.992258118208978e-12 -2.080507237656519e-09 -3.5652449913771747e-09 -2.8559797005704264e-09 +3.357841851629079e-09 -2.942741139756957e-09 +7.614144411513014e-10 -3.686374471232744e-09 -2.8345795976587077e-09 +5.138475212462139e-09 +4.779665105427727e-09
+height                         +1.6808792103577408e-09 -1.840327599183273e-09 -2.2954601042506763e-09 +1.6722935960990242e-09 -8.158409234822647e-10 +4.865466805431329e-11 -5.660127633079573e-10 -1.1017626860637576e-09 -8.546344803784769e-10 +9.909441978093745e-10 -8.838180086722705e-10 +3.094512922404152e-10 -1.1500767058684054e-09 -8.250978772165598e-10 +1.3570994732313417e-09 +1.540909925936947e-09
+b                              +4.212251264197413e-10 -2.7526491330289594e-10 -6.407760327520234e-11 +3.300614202223437e-10 -8.262535598079019e-11 +9.83323895067288e-13 -2.5324407575374556e-11 -1.324287494553071e-10 -2.548036624482534e-11 +1.0750133433385866e-10 -7.166379662121594e-11 +1.7426882430141567e-12 -9.400112338169419e-11 -8.163304791702502e-11 +4.305511535210273e-10 -7.259845942387655e-10
+a                              -7.1621987567865326e-09 +6.915396933304155e-09 +1.8217184159264144e-08 -6.206199906766251e-09 +3.1015563841685256e-09 -1.3520683308191029e-10 +2.537675666916893e-09 +3.984390967286684e-09 +3.189086666363791e-09 -3.694739550709673e-09 +3.344131197336693e-09 -8.866026061576719e-10 +4.061012997199404e-09 +3.236802931668933e-09 -6.470971382589067e-09 -8.943109561759932e-10
+```
+
+**Pair network** (88 inputs: the sum and the product of the two players' scaled inputs, then the pair's history; 8 hidden units). $P$, then $e$ and $c$:
+
+```text
+sum start_long_logit               -0.05645696084585236 +0.03073714723084444 -0.05744028828529437 -0.09883775989845735 +0.014837584341529032 +0.02528497636841211 +0.021684314361023884 -0.058526377488325065
+sum start_short                    +0.07178388375307253 -0.1302140253459293 -0.1239880724800505 -0.07356723225691905 +0.07071428600165587 -0.08974391236849803 -0.13386859538170554 -0.10676553116649222
+sum minutes_long_48                -0.005606978408956212 -0.024776658151983225 -0.025380249304640484 +0.04902461095410801 +0.018545449551344906 +0.019669680632707208 -0.02462819810341949 +0.10440026505412896
+sum played_long                    +0.06926966408618836 +0.020297690213033553 -0.028348609666455114 -0.07910563269947697 -0.024149331218594822 +0.05728173611228331 +0.03341347735839697 +0.10091591811784256
+sum returning                      -0.002514856117304012 -0.03393605114303292 +0.08120484792048123 +0.05884504931842363 +0.06339266218691754 +0.11133069942913627 -0.08586646691083741 -0.030607720767764884
+sum new_team                       -0.0038566597044271313 +0.00823746387132161 -0.04439039633549707 -0.06026741332068011 +0.008915165539002854 +0.058710853648439656 +0.0902651937671336 -0.15025394054867214
+sum prev_started                   +0.04293695355044405 -0.12038328532968612 -0.16565268710416328 +0.042894546763198954 -0.021967334442537814 +0.0980137989547051 -0.08141754802434618 -0.04794062352733565
+sum local_rate                     +0.008845973113669274 -0.0383138694536958 -0.014037536145856098 -0.21119383189389912 -0.13897367533044794 -0.13127907065846925 -0.11082113150494581 +0.1507985268552548
+sum local_rate_x_games             +0.07486748149240871 +0.04235690629679784 +0.12501265339410841 -0.08210394215929691 -0.07431106983335624 +0.020492044050398082 -0.05060370423127303 +0.055432485566537626
+sum started_last2                  +0.11145225909200282 -0.10478623841106903 -0.1431300995877898 -0.11407659326164293 -0.05531356940866178 +0.05034902673126053 -0.016554596367137967 -0.025326785770086638
+sum minutes_short_48               -0.014382153312453173 +0.05231575366809996 -0.04410410532393371 +0.08418474794073019 +0.05564568016574231 -0.05208622661325056 -0.025112677664847337 +0.15297172685388086
+sum game_score_short_10            +0.009979979524108847 -0.04393658268695399 +0.010073168425222987 +0.04944558282892577 +0.12860788372932394 -0.024164832724816582 -0.08899876725641298 +0.03892765983013436
+sum plus_minus_long_10             +0.028305460166561613 -0.10704480338025883 -0.08098503459038234 -0.054628026746316116 -0.06216753228572205 +0.005845935225929218 -0.10265604553652986 +0.009645987409073757
+sum plus_minus_short_10            +0.030210728936968554 -0.029007575479061572 -0.0046147583827495856 +0.04699825467339016 +0.010849141276878662 -0.06221810468795052 -0.06587339194711436 +0.01942800155410411
+sum promoted_half                  -0.05065610904233498 -0.019210685576362376 -0.0013248584853859306 +0.00024408293914520373 -0.023258915145632476 +0.02031231714080833 +0.03616925255471286 -0.02316002368704691
+sum pulled_half                    -0.1282429923942791 +0.109309632710297 +0.010278211505060156 +0.015573579349183693 -0.008156177255028391 -0.007916070003550503 -0.0323026880646583 -0.022255497506959064
+sum minutes_starter_10             -0.05884041055532236 +0.008215886176084087 -0.04134220131914165 +0.006481147783721596 -0.007696065729052937 +0.07859345526484668 -0.04878762450264511 +0.10413935380147037
+sum minutes_reserve_10             -0.1811342408736751 +0.06915886383890986 +0.051398111415209946 -0.00737461280243739 +0.021029720247652244 +0.05870794580821209 +0.09874990747609123 +0.04874925864928064
+sum margin_starter_10              -0.0669298800676844 +0.019652134603169086 +0.1719098375951252 +0.057352586957751445 +0.13140968625601493 +0.0341665233744924 +0.11786658523269444 -0.011789663932755734
+sum start_run_log                  +0.14248705864341846 -0.1896398249783172 -0.1491546101428043 -0.10825556827880846 +0.02476511815520938 -0.020758916391609192 -0.033521418666055215 -0.07426305036164553
+sum returning_x_start_long_logit   +0.050029526733722546 +0.0731078749181277 +0.001246726290661913 +0.054847155539472864 +0.038874095717138624 -0.06818028385402114 -0.03593572421082333 +0.03222120428649905
+sum returning_x_minutes_short_48   -0.1613859249766779 -0.06258697290346445 -0.07298794198072936 +0.03605189883631379 -0.009420827867386083 +0.019861153095215862 -0.04999999852950543 +0.017686419365909593
+sum new_team_x_minutes_long_48     -0.03932597681875404 -0.0006352478071000097 +0.025801947271477402 -0.05383091905261671 -0.005079153691056395 +0.07067380592800769 +0.08413845260287953 +0.04045800748399709
+sum start_long_logit_above_-2      -0.012891994197433731 +0.07457368587132866 +0.0020090178405980995 -0.0595111652395836 +0.001876375635496929 +0.03318222764576151 +0.0006657347597553828 -0.09314582464429257
+sum start_long_logit_above_0       +0.0475271639650677 -0.03218326911733743 +0.025645982742301884 -0.10377757611524394 +0.05358229699019781 -0.0059990350459537805 -0.006699347677703123 -0.01782082583844721
+sum start_long_logit_above_2       -0.06277416749740254 -0.08949297697757012 +0.07634969390407885 -0.00011834788172264616 +0.07847625874081683 -0.017952778333593062 +0.007761776351800004 -0.021950784534553982
+sum minutes_long_48_above_0.25     -0.020816817456362324 -0.002595406820407811 +0.007213826697292183 +0.08263787053426822 +0.013334913531167614 +0.036562637740789695 -0.029421969290653136 +0.07752992974003076
+sum minutes_long_48_above_0.5      -0.06339107683520924 -0.06036990337597924 -0.09923332152609776 +0.016105642027857327 -0.05941478459518962 +0.015276936052785912 -0.08562325527668756 +0.06613072809395384
+sum place_open                     +0.05191637374213636 +0.008517849602487597 +0.0024166400199136617 -0.11723982160323765 -0.1152695041777474 -0.018138363867836304 +0.13979576576062158 +0.12265372600997503
+sum fills_missing                  -0.06301593473799175 +0.010461060639172634 -0.033101071993991135 -0.026860687002543387 +0.0025288541083736188 +0.05323182534996826 -0.009166771683472907 -0.06257303465911879
+sum filled_by_missing              +0.04533223611203624 +0.014098680619568173 +0.020770557718521626 -0.07217126488957526 +0.08650423960414326 -0.001318713989311585 +0.09070217290725288 +0.06355699638898578
+sum starts_gained_missing          -0.03637049828266158 +0.022187780524024744 -0.10105757958180916 +0.0009546919216664892 -0.017180771472163688 -0.004828227941510206 -0.11538241860195333 -0.009681575935965287
+sum starts_gained_returning        +0.14095871185231862 +0.04289093921771401 -0.06830759684607088 +0.04427612067390349 +0.00041997424885717856 -0.0783775261199836 +0.002021803632180597 +0.020613235915167845
+sum starts_like_context            -0.04902877037058038 +0.05862295628858882 -0.003495110926556754 -0.15534703486282161 -0.008637725271033757 +0.09009635718595009 -0.07991186626138674 +0.12218863758235748
+sum first_game_back                -0.05259274558415479 +0.01817553958227073 -0.0011362307407135925 -0.06554500887131659 -0.044332945383918916 -0.023511667287470995 -0.0665111254180101 -0.03179642838604287
+sum behind_missing                 +0.009229541831155012 -0.1221024205441835 +0.08433976946654528 -0.025300557431635524 -0.01889951422374746 -0.14997307740880686 -0.05007106189094254 +0.003248806277612939
+sum PG                             -0.01103620503158428 -0.007955341451858281 -0.027068146382087755 +0.0010407116219666777 -0.0025347720471717884 +0.03020439708124589 +0.06566109890510861 -0.011549112839675458
+sum SG                             -0.044378121747003126 +0.04735420302178559 +0.014429124735603836 -0.02790975493245661 -0.03190866552763503 +0.008116419745121124 +0.009279360559397216 +0.05950448260119288
+sum SF                             +0.022343013864090662 -0.012103090452608205 +0.007555379053773537 -0.026160876488435132 +0.0029700351400202317 -0.0127113260088007 -0.009358862456642273 -0.02354225749293968
+sum PF                             -0.022895004779758123 -0.005491348091786902 +0.004896060358518931 +0.06013742002124771 +0.019966954543465056 -0.011768690659754846 -0.02300812369823621 -0.0020685736886166413
+sum C                              +0.06217815604415339 -0.0175404736589276 +0.011211195113525443 +0.00554664488504236 +0.015185357561383034 -0.027535101291444708 -0.0821585439845373 -0.011459441706212836
+sum height                         +0.04574530539528201 -0.0016897825717918065 -0.06368286762555214 +0.0270871027079117 +0.07614862933444215 +0.04130600963034886 +0.08322367364761697 +0.04114491075904372
+product start_long_logit           -0.012445688706507177 +0.050111321885946664 -0.015045764107139002 -0.16338576447037484 +0.027114747345558646 -0.016004406107769115 +0.027548705696245374 -0.002096953568774343
+product start_short                +0.05480497567252137 +0.017385329257933412 -0.03758333042667847 -0.011306416735885283 +0.14664511480308284 -0.07638448386402498 +0.001601746939629235 -0.200439008117107
+product minutes_long_48            +0.05138907290779976 -0.04979016516294968 -0.03546910360270216 +0.12124273177686962 -0.04146663910196447 +0.006896909973074617 +0.005263018399956603 +0.03789234465577587
+product played_long                +0.0397223632601426 +0.007870418051603779 +0.03725634599578001 +0.03985615369331925 +0.006159913631425857 +0.018217793088158192 +0.04074051645212051 +0.04702466829170181
+product returning                  +0.062391599679743705 +0.037421227803950935 -0.007390335585324333 -0.049489990732911396 -0.039583274535454425 -0.013299623736148044 +0.011812777785561477 -0.0028626238400075296
+product new_team                   -0.003939439445494381 +0.0005716019004780235 +0.04955512253743455 +0.013078077864384903 -0.031929380671731275 +0.00023910892251292166 +0.018522771401994015 +0.024841437198597712
+product prev_started               -0.21937170468144165 +0.013251035193780781 -0.2322799846381057 +0.022628334735513192 +0.14185703667042104 +0.14096608268444122 +0.08153736119024238 -0.16795974250247941
+product local_rate                 +0.035104778313146984 +0.1897478169024904 -0.010010573840520865 -0.043682856503189316 +0.04538126992017203 -0.18028612834625765 -0.06034040873679551 +0.021414222293376174
+product local_rate_x_games         +0.013301961289096755 +0.11648267988351936 -0.10538117630472979 +0.08918988376617323 +0.00036233872205621156 -0.03154649187495748 -0.01608168798747486 +0.045975871348539074
+product started_last2              -0.07018792280482017 +0.06857160612042021 -0.014038055692413273 -0.018908151040101455 -0.01422335466840052 -0.135203057310159 -0.017000274127387603 -0.04610740024179478
+product minutes_short_48           -0.017516863219582086 -0.007078637819909062 +0.11928669142047998 -0.004365526500248358 +0.05057094128106635 -0.0529377952896357 -0.04458936393886091 +0.09110287179917494
+product game_score_short_10        +0.0001387380376437343 +0.0031334054191446215 +0.04502673596333618 -0.01857848073881808 +0.03795421390734785 +0.049748942769184075 -0.0828939123117038 +0.05184052078481624
+product plus_minus_long_10         +0.07950912366422448 -0.15047429558335038 +0.0020928137052295477 -0.009587622288146237 -0.005534949389284933 +0.009404881775980397 -0.09333025663428084 +0.009684270086065488
+product plus_minus_short_10        -0.02695234968405644 -0.005562128852669698 -0.09536288597341147 -0.008144063879305895 -0.037032868081016704 +0.09352485861094659 -0.0625245226145162 +0.05094918001629212
+product promoted_half              +0.003671719246830646 -0.0013865692013251677 -0.009229030437863547 -6.561853243296178e-05 +0.0398703557722006 +0.026472763211841208 +0.008595285108798006 -0.016858381677679207
+product pulled_half                +0.004797031212851514 -0.00820275478209037 -0.0025301636861421568 -0.014270053046781505 -0.0029362099424499574 -0.001095001496343641 -2.3471013384914412e-05 -0.0029895392457750507
+product minutes_starter_10         +0.02949725877549281 -0.039945959618533596 +0.01742506174745017 +0.03187631906146002 -0.017930479445589367 +0.04525001878476312 +0.02382992663220153 +0.0695303159425018
+product minutes_reserve_10         +0.08419758671724366 -0.02897259549689879 -0.04738582913487543 +0.018959926187183895 -0.061776919908485654 +0.030243342826813152 -0.02114619259749447 +0.09537027904444789
+product margin_starter_10          -0.021152326676321262 -0.010868803481824356 -0.04315407726953639 +0.06376694468212409 +0.08162517554702368 +0.01891711441694576 -0.04285846348115921 +0.027897175748741416
+product start_run_log              -0.051178491082628286 -0.021059984996393458 -0.022190753124251613 -0.05088613660346151 +0.09373033295058958 -0.05495996050292998 +0.09710707457413473 -0.11478044795501915
+product returning_x_start_long_logit +0.05140975592846129 -0.08552848902250751 -0.053520463355286554 -0.07009111571193632 -0.038295487774353015 +0.007634666305737153 -0.09944539524547881 -0.04108885413725914
+product returning_x_minutes_short_48 -0.027780208184130836 +0.0246309927902349 +0.03445244342663183 -0.05780612948937763 -0.042267871939357465 -0.058175501048308376 +0.018396986624205195 +0.011558225737989751
+product new_team_x_minutes_long_48 -0.0010966896566379674 -0.004242556707072273 -0.017054963066449352 +0.00046612125141273206 +0.00739535484853947 -0.05544254050937229 -0.04768021725798693 -0.003483804105626818
+product start_long_logit_above_-2  +0.04777446158181205 +0.1270082596105147 +0.04266250991932146 -0.08030194810973972 -0.026784954305370937 +0.012170615233764186 +0.023397621961362736 -0.03779366437718017
+product start_long_logit_above_0   +0.014283660096909312 +0.06421010700198089 +0.09650915177580327 -0.06556868103998269 +0.05662895734550344 +0.0593874263731793 -0.06955881160530535 +0.06751560761176141
+product start_long_logit_above_2   -0.055976071577295734 -0.06829872657363066 -0.030424230317047087 -0.10391366369377944 +0.04506921705799911 +0.07908536897967512 -0.08607120354881057 +0.02326041469963507
+product minutes_long_48_above_0.25 +0.01825091264062595 -0.061875082805774174 -0.056144017475211236 +0.10783480124071017 -0.06508786864663765 -0.01832642274272319 +0.010579577297356485 +0.07085511442007862
+product minutes_long_48_above_0.5  -0.1477896941208634 -0.015935807018890132 +0.030350101354435128 +0.06433889528293141 -0.0794516552028635 +0.0547926292874993 -0.09754697267133823 +0.03224148913890841
+product place_open                 +0.1295596495632896 +0.07216175465794544 -0.06989546868165719 -0.01202996471559649 +0.09987942792792522 +0.05377852922298059 -0.011599500037711808 -0.07492661110878754
+product fills_missing              +0.043654416641963824 -0.020140783734653285 +0.07028295611274499 -0.07483536098873839 -0.028313622755445318 -0.05641652437958233 +0.07673228115745799 +0.15648724166680175
+product filled_by_missing          +0.10741962242783294 +0.01928312779892964 -0.02897239970569796 +0.08449075596951292 +0.1344613229647381 -0.0583181551385942 +0.0007975444200281705 +0.024414747844936555
+product starts_gained_missing      -0.05616947351823443 -0.0038238857290792657 +0.053094010224837195 +0.0013573129116160087 -0.02874122449802724 -0.008968788026453277 -0.03528444919146586 +0.0306659007643366
+product starts_gained_returning    -0.01135569104941794 +0.019192956135246273 -0.00480342728245419 -0.04301132649387981 -0.0407065735783513 +0.010008316945600865 +0.03428315034096942 -0.00047221401231931076
+product starts_like_context        +0.12100233391706597 +0.006123600310173245 -0.08737262144911936 -0.02529711837540177 +0.04592802980566717 -0.04307259821658102 -0.04021152358701565 -0.02543222198079802
+product first_game_back            -0.0655767959216664 -0.047372316191166025 -0.0023637776545227646 -0.0037394030468256606 +0.03123932208735259 +0.04471373261625393 -0.04610322508105959 +0.0015107068466446135
+product behind_missing             +0.056464835974696814 +0.008624299729668246 +0.0023190003561876695 -0.00031208836399142963 -0.11795876992548393 +0.006835873043567477 +0.07560046098959039 +0.0002019617477498622
+product PG                         -0.04767057733552092 +0.029483331348565695 -0.002581616349165229 +0.11130497299819532 +0.026279334440262196 -0.03596735555431086 +0.05025768082686304 -0.030297616630155955
+product SG                         -0.0058710812714546 +0.12884792149260202 +0.07047357045030264 -0.08061954086994194 -0.0214914935480453 -0.097752159453453 +0.11828739608512702 -0.021006856884051933
+product SF                         +0.015439302247507962 -0.047697478854138005 +0.01648614316096893 +0.010524403003950123 -0.0719012804347679 -0.18739353621366828 -0.0012554914352243599 -0.06365677170716888
+product PF                         -0.14242309067774997 -0.0021650731992535707 +0.025266048997029604 -0.03092357215491058 -0.02946917487154659 +0.02238305384957568 -0.026926954313956773 -0.03954229445727877
+product C                          +0.06253476606681398 -0.028720810109435693 +0.049274751984068284 +0.04939939777376905 -0.005412214520467523 -0.019600269618272447 -0.06454874256336955 -0.003339372298064597
+product height                     +0.0848345131823633 +0.07477971967884295 +0.06182696291550198 +0.11895732019237433 +0.07771214858857178 -0.08529018324325457 +0.05819759210972482 -0.16679172272535714
+depth_edge_starters                -0.021557290792405724 -0.008491749062752265 -0.015036017929049015 -0.005441281900303862 +0.0025822366528955175 +0.002913025153604884 +0.00678945723611715 +0.003891940933887589
+depth_edge_other                   +0.13706693711796275 +0.14486161361883484 +0.13884103683937077 +0.15577023632573683 -0.11165066667299178 +0.11486384193164201 -0.0900478128887561 -0.1430300445585689
+conflict                           +0.10616125390357992 +0.02612797669016976 +0.10277974648014031 -0.04899662228059019 -0.13826663519990393 +0.08623750106610474 +0.0010017059956447662 -0.025815887515479044
+lift                               +0.11723785616674534 -0.16487187820294147 -0.01783218121517814 -0.14608971313235491 +0.0803848390279975 -0.015836966328210612 -0.06761063117504867 +0.22279981715481367
+e                                  +0.047570539288685924 -0.0425129127509449 -0.0423617525599663 -0.16731372743595752 -0.0911310217501426 +0.01286059952502879 -0.04190687614537551 +0.2640298446740091
+c                                  -0.5506365363076285 -0.5603091934120791 -0.5680950459505036 -0.561277055828902 +0.49922882775805 -0.5020010358275522 +0.4432623312624112 +0.6292177096795161
+```
 
 ## Fixed numbers (set, not learned)
 
@@ -205,18 +404,18 @@ Log loss: the mean of −log P of the five that started. Five right: the most li
 
 | openings | number | log loss | five right | starters right |
 |---|---:|---:|---:|---:|
-| 2024-25 to 31 January: all | 1,422 | 1.0124 | 73.1% | 4.707 |
-| 2024-25 to 31 January: a starter of the last game missing | 393 | 1.9583 | 45.8% | 4.397 |
-| 2024-25 to 31 January: all five there, five changed | 303 | 1.8380 | 50.5% | 4.469 |
-| 2024-25 to 31 January: all five there, unchanged | 726 | 0.1558 | 97.4% | 4.974 |
-| 2024-25 from 1 February: all | 1,038 | 1.2237 | 67.6% | 4.634 |
-| 2024-25 from 1 February: a starter of the last game missing | 384 | 1.9554 | 45.8% | 4.367 |
-| 2024-25 from 1 February: all five there, five changed | 249 | 1.8202 | 51.4% | 4.482 |
-| 2024-25 from 1 February: all five there, unchanged | 405 | 0.1633 | 98.3% | 4.980 |
-| 2024-25 season: all | 2,460 | 1.1016 | 70.8% | 4.676 |
-| 2024-25 season: a starter of the last game missing | 777 | 1.9569 | 45.8% | 4.382 |
-| 2024-25 season: all five there, five changed | 552 | 1.8300 | 50.9% | 4.475 |
-| 2024-25 season: all five there, unchanged | 1,131 | 0.1585 | 97.7% | 4.976 |
+| 2024-25 to 31 January: all | 1,422 | 0.9915 | 72.8% | 4.702 |
+| 2024-25 to 31 January: a starter of the last game missing | 393 | 1.9496 | 45.0% | 4.377 |
+| 2024-25 to 31 January: all five there, five changed | 303 | 1.7767 | 49.5% | 4.469 |
+| 2024-25 to 31 January: all five there, unchanged | 726 | 0.1452 | 97.5% | 4.975 |
+| 2024-25 from 1 February: all | 1,038 | 1.1937 | 68.3% | 4.636 |
+| 2024-25 from 1 February: a starter of the last game missing | 384 | 1.9298 | 46.4% | 4.362 |
+| 2024-25 from 1 February: all five there, five changed | 249 | 1.7545 | 53.0% | 4.494 |
+| 2024-25 from 1 February: all five there, unchanged | 405 | 0.1510 | 98.5% | 4.983 |
+| 2024-25 season: all | 2,460 | 1.0768 | 70.9% | 4.674 |
+| 2024-25 season: a starter of the last game missing | 777 | 1.9398 | 45.7% | 4.369 |
+| 2024-25 season: all five there, five changed | 552 | 1.7667 | 51.1% | 4.480 |
+| 2024-25 season: all five there, unchanged | 1,131 | 0.1473 | 97.9% | 4.978 |
 
 ## Who comes in: the entry law
 

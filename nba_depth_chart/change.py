@@ -6,7 +6,7 @@ included, less those disqualified (six personal fouls, or ejected, before the ch
 
     P(In = I | Out, C, B, the game so far) = exp(S(I)) / sum over sets I' of |Out| players of B of exp(S(I'))
     S(I) = sum_{j in I} s_j  +  sum_{j < j' in I} q_{jj'} . (v + sum_{r : the change is of regime r} v_r)
-    s_j = x_j . (w + sum_{r : the change is of regime r} w_r)
+    s_j = x_j . (w + sum_{r : the change is of regime r} w_r  +  started_j u)
 
 x_j is player j's 28 inputs (``BASE``): the entry law's 13 counted before the game (``entry.inputs``), 8 of the game so far (``GAME``),
 3 of fouls (``FOUL``) and 4 of the score (``MARGIN``). w are the shared weights; each regime r of ``REGIMES`` has a copy w_r, added when the change is of it, and
@@ -54,11 +54,15 @@ before the game (``entry.counted(...).stay``, the same both ways),
 with shared weights v and a copy v_r for each regime, as for s_j. With one coming in there is no pair and the law is as before. Whether
 two left the court at the same second was tried as a fifth pair input and added little (docs/single_entry_law_plan.md).
 
+u is a copy of the 28 weights for a bench player who started the game (``STARTER``, started_j his ``started`` input), the same at
+every change: a starter comes back on his own clock (his rest counts far more than a bench player's) and the bench by role. It was
+chosen on 2023-24 against a copy only at changes where bench players alone left, and both (docs/literature_ideas.md, 1b).
+
 Fitted by exact penalised maximum likelihood over every set that could have come in, from zero, with a ridge of ``RIDGE[0]`` on the
-shared weights (of players and of pairs) and ``RIDGE[1]`` on the copies. The bench (disqualified players counted) is at most ``entry.MAX_BENCH``; a change in
+shared weights (of players and of pairs) and ``RIDGE[1]`` on the copies (the regimes' and the starters'). The bench (disqualified players counted) is at most ``entry.MAX_BENCH``; a change in
 which a disqualified player came in is left out. New inputs go at the end of ``BASE``; ``Change.load`` gives a version fitted before
 some of them (its names a leading part of ``BASE``, each with its copies) zero weight on those it lacks, and a version fitted before the
-pair inputs zero weight on them, which changes none of its chances; it refuses any other names."""
+pair inputs or before the starter copy zero weight on them, which changes none of its chances; it refuses any other names."""
 from __future__ import annotations
 
 import json
@@ -82,10 +86,13 @@ MARGIN = ["gap_started", "gap_late_started", "gap_late_minutes", "close_q4_start
 BASE = E.NAMES + GAME + FOUL + MARGIN
 REGIMES = ["first", "ps", "bench", "both"]
 TOGETHER = ["together:lift", "together:conflict", "together:bigs", "together:guards"]     # of a pair coming in: entry.counted(...).stay
-NAMES = BASE + [f"{r}:{n}" for r in REGIMES for n in BASE] + TOGETHER + [f"{r}:{n}" for r in REGIMES for n in TOGETHER]
+STARTER = [f"starter:{n}" for n in BASE]       # the copy for a bench player who started the game
+NAMES = BASE + [f"{r}:{n}" for r in REGIMES for n in BASE] + TOGETHER + [f"{r}:{n}" for r in REGIMES for n in TOGETHER] + STARTER
 _NP = len(BASE) * (1 + len(REGIMES))           # where the pairs' weights begin
-RIDGE = (1e-3, 1e-5)                            # on the shared weights, on the regimes' copies
-SOLVER_OPTIONS = dict(maxiter=1000)
+_NQ = _NP + len(TOGETHER) * (1 + len(REGIMES))  # where the starter copy begins
+_ST = BASE.index("started")
+RIDGE = (1e-3, 1e-5)                            # on the shared weights, on the copies (the regimes' and the starters')
+SOLVER_OPTIONS = dict(maxiter=2000)            # the starter copy took 973 steps on 2018-19 .. 2022-23
 DISQUALIFIED = 6                                # personal fouls
 _MS = FEATURES.index("minutes_short")
 _ML = E.NAMES.index("minutes_long_48")
@@ -173,8 +180,9 @@ class Event:
     pairs: np.ndarray | None = None             # (n, n, len(TOGETHER)) float32: the pair inputs among the bench, zero on the diagonal
 
     def x(self) -> np.ndarray:
-        """(n, len(BASE) * (1 + len(REGIMES))): the inputs, then a copy for each regime, zero where the change is not of it."""
-        return np.concatenate([self.base] + [self.base * np.float32(r) for r in self.regimes], axis=1)
+        """(n, len(BASE) * (2 + len(REGIMES))): the inputs, a copy for each regime, zero where the change is not of it, then a copy
+        for the players who started the game, zero for the others."""
+        return np.concatenate([self.base] + [self.base * np.float32(r) for r in self.regimes] + [self.base * self.base[:, [_ST]]], axis=1)
 
     @property
     def who_left(self) -> str:
@@ -236,7 +244,7 @@ def together(Z: np.ndarray, pairs: np.ndarray) -> np.ndarray:
 
 
 def _groups(events: list[Event]):
-    """For each bench length n and number in k: (every set that could have come in, the inputs (E, n, _NP), the pair inputs added
+    """For each bench length n and number in k: (every set that could have come in, the inputs (E, n, _NP + len(BASE)), the pair inputs added
     over each set (E, sets, len(TOGETHER)) or None when k is 1, the regimes with a leading 1 (E, 1 + len(REGIMES)), the set that
     came in, the events' places)."""
     by: dict = {}
@@ -251,9 +259,14 @@ def _groups(events: list[Event]):
     return out
 
 
+def _players(theta: np.ndarray) -> np.ndarray:
+    """The weights of the players' inputs in the order of ``Event.x``: shared, the regimes' copies, the starters' copy."""
+    return np.concatenate([theta[:_NP], theta[_NQ:]])
+
+
 def _utilities(theta: np.ndarray, Z, X, Q, R) -> np.ndarray:
-    u = (X @ theta[:_NP]) @ Z.T
-    return u if Q is None else u + np.einsum("ecf,ef->ec", Q, R @ theta[_NP:].reshape(1 + len(REGIMES), len(TOGETHER)))
+    u = (X @ _players(theta)) @ Z.T
+    return u if Q is None else u + np.einsum("ecf,ef->ec", Q, R @ theta[_NP:_NQ].reshape(1 + len(REGIMES), len(TOGETHER)))
 
 
 def _objective(theta: np.ndarray, groups, n: int, ridge: np.ndarray) -> tuple[float, np.ndarray]:
@@ -261,38 +274,44 @@ def _objective(theta: np.ndarray, groups, n: int, ridge: np.ndarray) -> tuple[fl
     f, g = 0.0, np.zeros_like(theta)
     for Z, X, Q, R, y in groups:
         u = _utilities(theta, Z, X, Q, R); lz = np.logaddexp.reduce(u, axis=1); G = np.exp(u - lz[:, None]); i = np.arange(len(y))
-        f += float((lz - u[i, y]).sum()); G[i, y] -= 1.0; g[:_NP] += np.einsum("en,end->d", G @ Z, X)
+        f += float((lz - u[i, y]).sum()); G[i, y] -= 1.0; gx = np.einsum("en,end->d", G @ Z, X); g[:_NP] += gx[:_NP]; g[_NQ:] += gx[_NP:]
         if Q is not None:
-            g[_NP:] += (R.T @ np.einsum("ecf,ec->ef", Q, G)).ravel()
+            g[_NP:_NQ] += (R.T @ np.einsum("ecf,ec->ef", Q, G)).ravel()
     return f / n + 0.5 * (ridge * theta) @ theta, g / n + ridge * theta
 
 
 def ridge_vector(ridge=RIDGE) -> np.ndarray:
-    """``ridge[1]`` on the regimes' copies, ``ridge[0]`` on the shared weights of players and of pairs."""
-    return np.where([n.split(":")[0] in REGIMES for n in NAMES], ridge[1], ridge[0])
+    """``ridge[1]`` on the copies (the regimes' and the starters'), ``ridge[0]`` on the shared weights of players and of pairs."""
+    return np.where([n.split(":")[0] in REGIMES + ["starter"] for n in NAMES], ridge[1], ridge[0])
 
 
 @dataclass
 class Change:
-    weights: np.ndarray                         # (len(NAMES),): the players' shared weights, each regime's copy, then the same for pairs
+    weights: np.ndarray                         # (len(NAMES),): the players' shared weights, each regime's copy, the same for pairs, the starters' copy
     constants: dict = field(default_factory=lambda: dict(CONSTANTS))     # the numbers of the walk the inputs were counted with (the chart's)
     dnp_reason_out: bool = True                 # who was available, as the chart's walk had it (``Chart.dnp_reason_out``)
     report: dict = field(default_factory=dict)
 
     def effective(self, regimes) -> np.ndarray:
-        """(len(BASE),) the weights at a change of these regimes: the shared weights plus each copy that applies."""
+        """(len(BASE),) the weights at a change of these regimes: the shared weights plus each regime's copy that applies (the starters' copy
+        is added in ``scores``)."""
         W = self.weights[:_NP].reshape(1 + len(REGIMES), len(BASE))
         return W[0] + np.asarray(regimes, dtype=float) @ W[1:]
 
     def effective_pairs(self, regimes) -> np.ndarray:
         """(len(TOGETHER),) the pairs' weights at a change of these regimes."""
-        V = self.weights[_NP:].reshape(1 + len(REGIMES), len(TOGETHER))
+        V = self.weights[_NP:_NQ].reshape(1 + len(REGIMES), len(TOGETHER))
         return V[0] + np.asarray(regimes, dtype=float) @ V[1:]
+
+    def scores(self, base: np.ndarray, regimes) -> np.ndarray:
+        """(n,) s_j of a bench of n players with inputs ``base`` (n, len(BASE)) at a change of these regimes."""
+        b = np.asarray(base, dtype=np.float64)
+        return b @ self.effective(regimes) + b[:, _ST] * (b @ self.weights[_NQ:])
 
     def set_chances(self, base: np.ndarray, regimes, k: int, pairs: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         """(every set of k of a bench of n players (sets, n), the chance of each): inputs ``base`` (n, len(BASE)), pair inputs ``pairs``
         (n, n, len(TOGETHER)), none for no pair terms."""
-        Z = E.subsets(len(base), k); u = Z @ (np.asarray(base, dtype=np.float64) @ self.effective(regimes))
+        Z = E.subsets(len(base), k); u = Z @ self.scores(base, regimes)
         if pairs is not None and k > 1:
             u = u + together(Z, np.asarray(pairs, dtype=np.float64)) @ self.effective_pairs(regimes)
         return Z, np.exp(u - np.logaddexp.reduce(u))
@@ -309,18 +328,23 @@ class Change:
 
     @staticmethod
     def load(path: Path) -> "Change":
-        """Refuses weights whose names are not this code's, or those of a version fitted before the last inputs of ``BASE`` or before
-        the pair inputs (to which it gives zero weight on the inputs it lacks), and numbers this code cannot walk with
+        """Refuses weights whose names are not this code's, or those of a version fitted before the last inputs of ``BASE``, before
+        the pair inputs or before the starter copy (to which it gives zero weight on the inputs it lacks), and numbers this code cannot walk with
         (``chart.own_constants``)."""
         from nba_depth_chart.chart import own_constants
         d = json.loads(Path(path).read_text()); names = list(d["weights"]); vals = np.array(list(d["weights"].values()), dtype=np.float64)
-        pair_names = NAMES[_NP:]; m = len(names) - len(pair_names) if names[-len(pair_names):] == pair_names else len(names)
+        u = np.zeros(len(STARTER))
+        if names[-len(STARTER):] == STARTER:
+            if names[-len(NAMES) + _NP:-len(STARTER)] != NAMES[_NP:_NQ]:
+                raise ValueError(f"{path}: inputs {names} are not this code's {NAMES}: a starter copy without the pair inputs")
+            u = vals[-len(STARTER):]; names, vals = names[:-len(STARTER)], vals[:-len(STARTER)]
+        pair_names = NAMES[_NP:_NQ]; m = len(names) - len(pair_names) if names[-len(pair_names):] == pair_names else len(names)
         base = [n for n in names[:m] if ":" not in n]
         if base != BASE[:len(base)] or names[:m] != base + [f"{r}:{n}" for r in REGIMES for n in base]:
             raise ValueError(f"{path}: inputs {names} are not this code's {NAMES}, nor those of a version fitted before its last inputs")
         W = np.zeros((1 + len(REGIMES), len(BASE))); W[:, :len(base)] = vals[:m].reshape(1 + len(REGIMES), len(base))
         constants, rule = own_constants(path, d.get("constants", {}))
-        return Change(np.concatenate([W.ravel(), vals[m:] if m < len(names) else np.zeros(len(pair_names))]), constants, rule, d.get("report", {}))
+        return Change(np.concatenate([W.ravel(), vals[m:] if m < len(names) else np.zeros(len(pair_names)), u]), constants, rule, d.get("report", {}))
 
 
 def fit(events: list[Event], ridge=RIDGE, constants: dict | None = None, dnp_reason_out: bool = True) -> Change:

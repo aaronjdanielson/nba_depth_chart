@@ -6,25 +6,25 @@ Who is ahead of whom on an NBA roster, who starts for any set of available playe
 
 ## Status
 
-In service since 22 December 2026: chart `2026-12-22_last_game`. It gives every five of the available players a probability of
-starting, from each player's record and recent play, their position, the opponent, who has replaced whom, who stands behind whom,
-what the team's last game showed (who started its second half, the minutes, the margin, starts in a row) and the five as a whole
-(make-up, height, earlier starts). A player the box score marks DNP for a reason other than the coach's decision cannot play. The
-hub stores its builds. The rotation model's release in service since 22 December reads the chart for its opening law; fitted on
-`2026-12-20_depth_edge`, that law refuses builds of this chart until it is refitted.
+In service since 28 December 2026: chart `2026-12-28_pair_net`, the chart of 22 December (`2026-12-22_last_game`) with a pair
+network fitted beside it (`net.py`). It gives every five of the available players a probability of starting, from each player's
+record and recent play, their position, the opponent, who has replaced whom, who stands behind whom, what the team's last game
+showed and the five as a whole; the network scores every pair of the five from both players' inputs and their history. A player the
+box score marks DNP for a reason other than the coach's decision cannot play. The hub stores its builds; the rotation model reads
+the chart for its opening law and refits that law on a new chart before it takes it.
 
 Fitted to 14,117 openings of 2018-19 to 2023-24 and scored on the 2,460 of 2024-25, who could play counted as the hub's
 `game_roster_status` counts it. `recent play` is `2026-12-21_recent_play_availability`, fitted the same way:
 
-| 2024-25 | openings | log loss: recent play | in service |
-|---|---:|---:|---:|
-| all | 2,460 | 1.1833 | 1.1016 |
-| a starter of the last game missing | 777 | 2.0988 | 1.9569 |
-| all five there, five changed | 552 | 1.9545 | 1.8300 |
-| all five there, five unchanged | 1,131 | 0.1779 | 0.1585 |
+| 2024-25 | openings | log loss: recent play | 22 Dec. | in service |
+|---|---:|---:|---:|---:|
+| all | 2,460 | 1.1833 | 1.1016 | 1.0768 |
+| a starter of the last game missing | 777 | 2.0988 | 1.9569 | 1.9398 |
+| all five there, five changed | 552 | 1.9545 | 1.8300 | 1.7667 |
+| all five there, five unchanged | 1,131 | 0.1779 | 0.1585 | 0.1473 |
 
-Over all openings the loss falls by 0.082 (90% interval 0.067 to 0.097), and the most likely five is right 70.8% of the time
-against 69.8%. How the inputs were found: `docs/method.md`, "Every remaining avenue".
+The chart of 22 December cut the loss by 0.082 (90% interval 0.067 to 0.097) and the network by 0.025 more (0.012 to 0.038); the most
+likely five is right 70.9% of the time. How: `docs/method.md`, "Every remaining avenue"; `docs/literature_ideas.md`, idea 7.
 
 The charts before 21 December counted a player the box score marks DNP for an injury, rest, a suspension or personal reasons as
 able to play, and benched. Counted that way (`plain` is the chart inside the rotation model as of December 2026, reproduced here;
@@ -42,14 +42,14 @@ play` gives the same, `19 Dec.` 54.5% and `plain` 46.0%. Counted correctly with 
 play` 1.194: most of the fall is measurement, as the labels were wrong.
 
 The nightly update takes one to two and a half minutes and writes `history`, `history_pairs`, `current`, `replacements` and the
-entry law's three tables to the hub's handoff folder, about 187 MB a build.
+entry law's three tables to the hub's handoff folder, about 187 MB a build. `scripts/state_history.py`, run when asked, writes
+`current` and `replacements` as they stood before every past game (`nba_depth_chart_state`, 2024-25 first).
 
 The entry law (`entry.py`, `2026-12-23_entry`, in service since 23 December 2026) says who comes in when starters leave the court.
 On 2024-25 its log loss is 0.945 against 1.237 for the fill rates alone (−0.292, 90% interval −0.303 to −0.280). `entries` holds
 its chances before each team's next game, and `history_replacements` and `history_own` its scores before every played game.
-The every-change law (`change.py`, `2026-12-25_together`, fitted, not in service) covers every change, with game state, fouls,
-the score and pairs who come in together; `docs/single_entry_law_plan.md` records it, and builds do not use it.
-
+The every-change law (`change.py`, `2026-12-26_starter_copy`, fitted, not in service) covers every change, with game state, fouls,
+the score, pairs who come in together and a starter's own weights; `docs/single_entry_law_plan.md` records it; builds do not use it.
 ## Known gaps
 
 - It cannot see why a coach changes a five while everyone is available: it is better there than before (1.83 against 1.95), but

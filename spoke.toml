@@ -54,6 +54,8 @@ columns = ["dataset", "league_id", "season", "path", "built_at"]
 root = "artifacts"
 in_service = "artifacts/IN_SERVICE.json"
 
+# scripts/state_history.py, run only when asked, writes the state before every past team-game to the sibling folder
+# $PORTAL_HANDOFF_DIR/nba_depth_chart_state/<seasons>_<hash>/ (not under root, which the hub reads as nightly versions)
 [outputs]                       # results the hub imports: one version directory per build
 root = "$PORTAL_HANDOFF_DIR/nba_depth_chart"
 status = "$PORTAL_HANDOFF_DIR/nba_depth_chart/last_run.json"

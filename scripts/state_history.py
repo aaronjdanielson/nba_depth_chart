@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""The chart's state before every past team-game of some seasons, for a reader who replays past games from another available set
+than the one that played (the rotation model's replays from the injury report).
+
+    python scripts/state_history.py                     # 2024-25
+    python scripts/state_history.py --seasons 2019 2025 # 2018-19 to 2024-25
+    python scripts/state_history.py --chart <version> --out <folder>   # a stored chart not in service, for a trial, outside the handoff
+
+Writes one version directory, <first season>_<last season>_<hash of inputs, weights, code and seasons> (one season: <season>_<hash>),
+under the hub's handoff folder, beside this spoke's nightly versions (``hub.OUT``'s sibling ``nba_depth_chart_state``):
+
+state_history_current.parquet        ``current`` as it stood on the morning of each game (``tables.state_walk``)
+state_history_replacements.parquet   ``replacements`` likewise
+history.parquet                      ``history`` of the same seasons, every game: the season's log a reader of the state needs
+chart.json                           the chart in service (or ``--chart``), whose inputs the tables carry
+provenance.json
+
+Run only when asked: it is not part of the nightly update, and past seasons change only with the chart in service or the hub's
+games. The state is over the game's own list (known before it), with the last game's available players. Before writing it checks that
+(1) the state before every game, with the game's available players, gives that game's ``history`` rows exactly, and (2) on one
+date of each season the state equals what the nightly update would have published that morning, from a walk of the earlier games
+only: every column for a team whose list is its last game's, the inputs of the players on both lists for one whose list changed
+(no result of the game or a later one is in its state). Exits 1 on failure."""
+import argparse
+import hashlib
+import json
+import shutil
+import sys
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from nba_depth_chart import hub, provenance  # noqa: E402
+from nba_depth_chart.build import Inputs, in_service, version_dir  # noqa: E402
+from nba_depth_chart.chart import Chart  # noqa: E402
+from nba_depth_chart.games import Listings, rosters  # noqa: E402
+from nba_depth_chart.history import History, load_games  # noqa: E402
+from nba_depth_chart.tables import check, current_tables, history_table, next_rows, state_cut, state_tables, state_walk  # noqa: E402
+
+OUT = hub.OUT.parent / "nba_depth_chart_state"
+NO_LEAK = 1e-9                  # check 2: largest difference allowed (the same sums taken in another order)
+
+
+def label(s: int) -> str:
+    return f"{s - 1}-{s % 100:02d}"
+
+
+def _numbers(a: pd.DataFrame, b: pd.DataFrame, keys: list[str]) -> tuple[float, int, int]:
+    """(largest difference over the numeric columns both have, rows of ``b``, those of them found in ``a``)"""
+    m = a.merge(b, on=keys, suffixes=("", "_b")); cols = [c for c in b.columns if c not in keys and c in a.columns and pd.api.types.is_numeric_dtype(b[c])]
+    d = [float(np.nanmax(np.abs(m[c].astype(float).to_numpy() - m[c + "_b"].astype(float).to_numpy()), initial=0.0)) for c in cols]
+    if any(bool((m[c].isna() != m[c + "_b"].isna()).any()) for c in cols):
+        d.append(float("inf"))
+    return max(d, default=0.0), len(b), len(m)
+
+
+def no_leak(chart, cur: pd.DataFrame, rep: pd.DataFrame, games: pd.DataFrame, day: pd.Timestamp) -> float:
+    """Check 2 on one date: the state before its games against ``current_tables`` of a walk of the games before it. Every column,
+    for a team whose list is its last game's; the inputs of the players on both lists, for one whose list changed."""
+    rows, h = Inputs.read(f"{day:%Y-%m-%d}").walk(chart.dnp_reason_out, chart.constants); c2, r2 = current_tables(chart, next_rows(h, rows))
+    ids = set(games.game_id[games.game_date == day].astype(str)); c, r = cur[cur.game_id.astype(str).isin(ids)], rep[rep.game_id.astype(str).isin(ids)]
+    worst, same, changed = 0.0, [], []
+    for team, mine in c.groupby("team_id"):
+        theirs = c2[c2.team_id == team]
+        (same if set(mine.person_id) == set(theirs.person_id) else changed).append(team)
+        if team in changed:
+            d, n, f = _numbers(mine[["team_id", "person_id", *chart.features]], theirs[["team_id", "person_id", *chart.features]], ["team_id", "person_id"])
+            worst = max(worst, d if f == len(set(mine.person_id) & set(theirs.person_id)) else float("inf"))
+    for a, b, keys in ((c, c2, ["team_id", "person_id"]), (r, r2, ["team_id", "out_person_id", "in_person_id"])):
+        a, b = a[a.team_id.isin(same)], b[b.team_id.isin(same)]; d, n, f = _numbers(a, b, keys); worst = max(worst, d if n == f == len(a) else float("inf"))
+    print(f"check 2, {day:%Y-%m-%d}: {len(same)} teams with the last game's list, every column; {len(changed)} with another list, the inputs of "
+          f"players on both; largest difference {worst:.2e}", flush=True)
+    return worst if same else float("inf")
+
+
+def build(seasons: list[int], version_of: str | None = None, out: Path = OUT) -> str:
+    """``version_of``: a stored chart (default the one in service); one not in service is written only outside the handoff (``out``)."""
+    name, chart = in_service()
+    if version_of is not None and version_of != name:
+        if Path(out).resolve().is_relative_to(hub.OUT.parent.resolve()):
+            raise ValueError(f"{version_of} is not in service: its state goes to a folder of its own (--out), not the hub's handoff")
+        name, chart = version_of, Chart.load(version_dir(version_of) / "chart.json")
+    inputs = Inputs.read(date.today().isoformat()); seen = inputs.described()
+    seen.append(dict(name="chart.json", sha256=provenance.file_sha256(version_dir(name) / "chart.json")))
+    key = hashlib.sha256(json.dumps([seen, provenance.code()["tree_sha256"], seasons], sort_keys=True).encode()).hexdigest()[:12]
+    version = f"{label(seasons[0])}_{label(seasons[-1])}_{key}" if len(seasons) > 1 else f"{label(seasons[0])}_{key}"; to = Path(out) / version
+    if (to / provenance.FILE).exists():
+        print(f"{version} exists"); return version
+    h = History(Listings(inputs.seasons, inputs.directory), chart.constants)
+    games = load_games(inputs.games, rosters(inputs.box, inputs.inactives, chart.dnp_reason_out), hub.stints)
+    pairs, rows = [], []
+    for s, r in state_walk(games, h, set(seasons)):
+        if r.season in seasons:
+            rows.append(r)
+            if s is not None:
+                pairs.append((s, r))
+    print(f"walked: {len(rows)} team-games of {', '.join(map(label, seasons))}, {len(pairs)} with a state", flush=True)
+    tables = {"history": history_table(chart, rows)}
+    tables["state_history_current"], tables["state_history_replacements"] = state_tables(chart, pairs)
+    a, b = history_table(chart, [state_cut(s, r) for s, r in pairs]), history_table(chart, [r for _, r in pairs]); keys = ["game_id", "team_id", "person_id"]   # check 1
+    one = float("inf") if not (a[keys].equals(b[keys]) and all(bool((a[c].isna() == b[c].isna()).all()) for c in a.columns)) else max(
+        float(np.nanmax(np.abs(a[c].astype(float).to_numpy() - b[c].astype(float).to_numpy()), initial=0.0)) for c in a.columns if c not in keys and pd.api.types.is_numeric_dtype(a[c]))
+    print(f"check 1: the state with each game's available players against its history rows, {len(a)} rows, largest difference {one:.2e}", flush=True)
+    if one != 0.0:
+        raise RuntimeError("check 1 failed: the state before a game does not give its history rows")
+    g = inputs.games[inputs.games.season.isin(seasons)]; two = {}
+    for s in seasons:
+        d = g[g.season == s].game_date.sort_values(); two[label(s)] = no_leak(chart, tables["state_history_current"], tables["state_history_replacements"], g, d.iloc[len(d) // 2])
+        if not two[label(s)] <= NO_LEAK:
+            raise RuntimeError(f"check 2 failed in {label(s)}: the state is not what the nightly update would have published that morning")
+    check(tables)
+    tmp = Path(out) / f".{version}.partial"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
+    for n, d in tables.items():
+        d.to_parquet(tmp / f"{n}.parquet", index=False)
+    shutil.copy2(version_dir(name) / "chart.json", tmp / "chart.json")
+    settings = dict(chart=name, seasons=[label(s) for s in seasons], rows={n: len(d) for n, d in tables.items()},
+                    without_state="a team's first game of a season", list="the game's own list (known before it)",
+                    available="those of the team's last game (available_last_game), as in current")
+    provenance.write(tmp, spoke="nba_depth_chart", output="nba_depth_chart_state", version=version, inputs=seen, settings=settings,
+                     scores={"check 1, largest difference": one, **{f"check 2 {k}, largest difference": v for k, v in two.items()}})
+    tmp.rename(to); print(f"wrote {to}")
+    return version
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0]); ap.add_argument("--seasons", type=int, nargs="+", default=[2025],
+                                                                                    help="the season's second year: one, or the first and last")
+    ap.add_argument("--chart", help="a stored chart version (default the one in service)"); ap.add_argument("--out", type=Path, default=OUT, help="the folder to write in")
+    a = ap.parse_args(); s = a.seasons if len(a.seasons) == 1 else list(range(a.seasons[0], a.seasons[-1] + 1))
+    if max(s) >= 2026:
+        print("the state of 2025-26 or later is not built: those seasons are not scored", file=sys.stderr); return 1
+    build(s, a.chart, a.out); return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

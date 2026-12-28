@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Fit the chart and store it as a new version: python scripts/fit.py <version> [--form last_game|recent_play|depth_edge|plain] [--plain]
+"""Fit the chart and store it as a new version: python scripts/fit.py <version> [--form last_game|pair_net|recent_play|depth_edge|plain] [--plain]
 
 Fitted to every season to 2023-24 and scored on 2024-25, in two halves: before 1 February (used to choose) and after. Later
 seasons are not read. The forms:
 
     last_game    every input of this code, with the numbers chosen on 22 December 2026 (LAST_GAME): the form chosen in the
                  search of that day (docs/method.md, "Every remaining avenue") (the default)
+    pair_net     last_game, then a player network and a pair network fitted beside it (nba_depth_chart/net.py), with its
+                 linear weights refitted: the form chosen and confirmed on 28 December 2026 (docs/literature_ideas.md, idea 7). The
+                 networks' fit stops at net.STEPS steps, as chosen; it is stored though it has not converged there
     recent_play  without the team's last game, the shapes of the clock's inputs and the terms of the whole five, with the numbers
                  of replacement.CONSTANTS: the form fitted on 20 and 21 December 2026
     depth_edge   without recent play, a starter's first game back and the depth behind the missing as well: the form of the
@@ -24,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nba_depth_chart import chart as C, provenance  # noqa: E402
+from nba_depth_chart import chart as C, net, provenance  # noqa: E402
 from nba_depth_chart.build import Inputs, version_dir  # noqa: E402
 from nba_depth_chart.replacement import CONSTANTS, VACANCY  # noqa: E402
 
@@ -37,6 +40,7 @@ LAST_GAME = {**CONSTANTS, "clock_games": [2.0, 25.0], "play_games": [2.0, 25.0],
 # form: (the inputs chart.fit uses, the numbers of priority, vacancy, pair and five inputs saved, dnp_reason_out, the numbers, the
 # solver's most steps: from zero the form of 22 December takes more than SOLVER_OPTIONS allows)
 FORMS = {"last_game": (dict(), (len(C.PRIORITY), len(VACANCY), len(C.PAIR), len(C.FIVE)), True, LAST_GAME, 20000),
+         "pair_net": (dict(), (len(C.PRIORITY), len(VACANCY), len(C.PAIR), len(C.FIVE)), True, LAST_GAME, 20000),
          "recent_play": (dict(priority=C.CLOCK + C.PLAY, five=[]), (len(C.CLOCK + C.PLAY), len(VACANCY), len(C.PAIR), 0), True, CONSTANTS, None),
          "depth_edge": (dict(priority=C.CLOCK, vacancy=VACANCY[:6], five=[]), (len(C.CLOCK), 6, len(C.PAIR), 0), True, CONSTANTS, None),
          "plain": (dict(vacancy=[], pair=[], five=[], priority=[p for p in C.CLOCK if p != "minutes_short_48"]), (len(C.CLOCK), 5, len(C.PAIR_ROLES), 0), False,
@@ -68,13 +72,16 @@ def main() -> int:
     if to.exists():
         print(f"{to} exists; a version is never overwritten"); return 1
     inputs = Inputs.read(BEFORE); rows, _ = inputs.walk(rule, numbers); ops = C.openings(rows, numbers)
-    chart = form_chart(C.fit([o for o in ops if o.season <= LAST_FIT], constants=numbers, maxiter=steps, **use), sizes, rule)
+    fitted = [o for o in ops if o.season <= LAST_FIT]; chart = form_chart(C.fit(fitted, constants=numbers, maxiter=steps, **use), sizes, rule)
     if not chart.report["converged"]:
         print("the fit did not converge", chart.report); return 1
+    if form == "pair_net":
+        chart = net.fit(fitted, chart)
     sc = scores(chart, [o for o in ops if o.season == SCORED])
     to.mkdir(parents=True); chart.save(to / "chart.json")
     provenance.write(to, spoke="nba_depth_chart", output="chart", version=a.version, inputs=inputs.described(), scores=sc,
-                     settings=dict(fitted_to="2018-19 to 2023-24", ridge=C.RIDGE, form=form, plain=form == "plain", dnp_reason_out=rule, **chart.report))
+                     settings=dict(fitted_to="2018-19 to 2023-24", ridge=C.RIDGE, form=form, plain=form == "plain", dnp_reason_out=rule, **chart.report,
+                                   **({} if chart.net is None else dict(net=dict(player_hidden=net.PLAYER_HIDDEN, pair_hidden=net.PAIR_HIDDEN)))))
     for k, v in sc.items():
         print(f"{k:68s} {v}")
     return 0

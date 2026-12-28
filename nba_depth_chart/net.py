@@ -1,0 +1,194 @@
+"""A learned energy beside the chart's linear one: a player network and a pair network (``docs/literature_ideas.md``, idea 7, N2).
+
+    u(F) = the chart's linear energy  +  sum over j in F of a . tanh(W h_j + b)
+                                       +  sum over pairs i < j in F of c . tanh(P [h_i + h_j, h_i * h_j, q_ij] + e)
+
+h_j = (x_j - mean) / scale, with x_j player j's inputs ``INPUTS``: his priority inputs (``chart.PRIORITY``), his vacancy inputs
+(``replacement.VACANCY``, with tonight's available players) and his roles (the five positions as 0/1 and the scaled height,
+``games.Listings.role``), in that order; mean and scale are those of the fitted openings' available players. q_ij is the pair's own
+history (``replacement.PAIR_HISTORY``, from ``replacement.pair_inputs``), unscaled. The player network's part is added to the
+player's score (``Chart.scores``), the pair network's to each five's energy (``Chart.log_probs``).
+
+Fitted by exact penalised maximum likelihood over every five, as ``chart.fit``, from a fitted chart: the linear weights start at
+the chart's, the networks' output weights at zero and their other weights are drawn with seed 0 (normal, sd 1 / sqrt(fan-in)). The
+linear weights carry the chart's ridge, the networks' weights ``PENALTY``; the solver stops at ``STEPS`` steps, the form chosen
+and confirmed (it had not converged there)."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+import numpy as np
+
+from nba_depth_chart.games import POSITIONS
+from nba_depth_chart.replacement import PAIR_HISTORY, VACANCY
+
+ROLES = [*POSITIONS, "height"]
+PLAYER_HIDDEN, PAIR_HIDDEN, PENALTY, STEPS = 16, 8, 1e-2, 3000
+CELLS = 1_500_000                                   # fives times openings in one batch of the fit
+
+
+def names() -> list[str]:
+    from nba_depth_chart.chart import PRIORITY
+    return [*PRIORITY, *VACANCY, *ROLES]
+
+
+@lru_cache(maxsize=32)
+def incidence(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(the pairs i < j of n players; (C(n, 5), pairs) 1 where the pair is in the five, the fives in the order of ``chart.fives``)"""
+    from nba_depth_chart.chart import five_pairs
+    i, j = np.triu_indices(n, 1); at = {(a, b): q for q, (a, b) in enumerate(zip(i, j))}; fi, fj = five_pairs(n)
+    M = np.zeros((len(fi), len(i)), np.float32)
+    for k in range(10):
+        M[np.arange(len(fi)), [at[(a, b)] for a, b in zip(fi[:, k], fj[:, k])]] = 1.0
+    return i, j, M
+
+
+@dataclass
+class Net:
+    mean: np.ndarray; scale: np.ndarray                 # (len(INPUTS),)
+    W: np.ndarray; b: np.ndarray; a: np.ndarray         # the player network: (inputs, PLAYER_HIDDEN), (PLAYER_HIDDEN,), (PLAYER_HIDDEN,)
+    P: np.ndarray; e: np.ndarray; c: np.ndarray         # the pair network: (2 inputs + len(PAIR_HISTORY), PAIR_HIDDEN), (PAIR_HIDDEN,), (PAIR_HIDDEN,)
+    report: dict = field(default_factory=dict)
+
+    def h(self, x: np.ndarray) -> np.ndarray:
+        return (np.asarray(x, np.float64) - self.mean) / self.scale
+
+    def player(self, x: np.ndarray) -> np.ndarray:
+        """(m,) the player network's part of each player's score; x (m, len(INPUTS)) unscaled."""
+        return np.tanh(self.h(x) @ self.W + self.b) @ self.a
+
+    def pair(self, x: np.ndarray, q: np.ndarray) -> np.ndarray:
+        """(m, m) the pair network's part of each pair's energy, symmetric, zero on the diagonal; q (m, m, len(PAIR_HISTORY))."""
+        h = self.h(x); i, j = np.triu_indices(len(h), 1); out = np.zeros((len(h), len(h)))
+        v = np.tanh(np.concatenate([h[i] + h[j], h[i] * h[j], np.asarray(q)[i, j]], 1) @ self.P + self.e) @ self.c
+        out[i, j] = v; out[j, i] = v
+        return out
+
+    def to_dict(self) -> dict:
+        return dict(inputs=names(), pair_inputs=PAIR_HISTORY, mean=self.mean.tolist(), scale=self.scale.tolist(),
+                    player=dict(W=self.W.tolist(), b=self.b.tolist(), a=self.a.tolist()), pair=dict(P=self.P.tolist(), e=self.e.tolist(), c=self.c.tolist()),
+                    report=self.report)
+
+    @staticmethod
+    def from_dict(d: dict, where) -> "Net":
+        """Refuses a network whose inputs are not this code's, in its order, or whose weights are not of the code's shapes."""
+        if d.get("inputs") != names() or d.get("pair_inputs") != PAIR_HISTORY:
+            raise ValueError(f"{where}: the network's inputs {d.get('inputs')}, {d.get('pair_inputs')} are not this code's {names()}, {PAIR_HISTORY}")
+        n = len(names()); a = lambda x: np.array(x, dtype=np.float64)                                    # noqa: E731
+        net = Net(a(d["mean"]), a(d["scale"]), a(d["player"]["W"]), a(d["player"]["b"]), a(d["player"]["a"]), a(d["pair"]["P"]), a(d["pair"]["e"]), a(d["pair"]["c"]),
+                  d.get("report", {}))
+        hp, hq = net.W.shape[-1] if net.W.ndim == 2 else -1, net.P.shape[-1] if net.P.ndim == 2 else -1
+        want = dict(mean=(n,), scale=(n,), W=(n, hp), b=(hp,), a=(hp,), P=(2 * n + len(PAIR_HISTORY), hq), e=(hq,), c=(hq,))
+        bad = [k for k, s in want.items() if getattr(net, k).shape != s or not np.isfinite(getattr(net, k)).all()]
+        if bad or (net.scale <= 0).any():
+            raise ValueError(f"{where}: the network's {bad or ['scale']} are not of the code's form")
+        return net
+
+
+def opening_inputs(o) -> np.ndarray:
+    """(n, len(INPUTS)) an opening's x, over its available players."""
+    return np.concatenate([o.prior, o.vacancy, o.roles], 1)
+
+
+# The fit. theta holds, in order: the linear weights on the players' inputs (priority, vacancy, opponent), those on the five's
+# (the pair inputs, then the five's), then W, b, a, P, e, c.
+
+def _shapes(d: int, k: int, p: int) -> dict:
+    return dict(wl=(d,), wc=(k,), W=(p, PLAYER_HIDDEN), b=(PLAYER_HIDDEN,), a=(PLAYER_HIDDEN,), P=(2 * p + len(PAIR_HISTORY), PAIR_HIDDEN), e=(PAIR_HIDDEN,),
+                c=(PAIR_HIDDEN,))
+
+
+def _unpack(theta, sh):
+    out, a = {}, 0
+    for name, s in sh.items():
+        m = int(np.prod(s)); out[name] = theta[a:a + m].reshape(s); a += m
+    return out
+
+
+def _sum2(a, b):
+    """sum over the leading axes of a[..., i] * b[..., h]: (i, h), as one matrix product"""
+    return a.reshape(-1, a.shape[-1]).T @ b.reshape(-1, b.shape[-1])
+
+
+class _Data:
+    """The openings grouped by how many players were available, as ``chart.fit`` groups them."""
+
+    def __init__(self, ops, mean_build, mu=None, sd=None):
+        from nba_depth_chart import chart as C
+        self.n = len(ops); self.groups = []; by: dict = {}
+        H = np.concatenate([opening_inputs(o) for o in ops]); self.mu = H.mean(0) if mu is None else mu
+        self.sd = np.maximum(H.std(0), 1e-6) if sd is None else sd
+        for o in ops:
+            by.setdefault(len(o.started), []).append(o)
+        for n, os in sorted(by.items()):
+            Z = C.fives(n); R = np.stack([o.roles for o in os])
+            opp = np.stack([np.zeros(3) if o.opponent_build is None else o.opponent_build - mean_build for o in os])
+            X = np.concatenate([np.stack([o.prior for o in os]), np.stack([o.vacancy for o in os]), np.stack([C.build(o.roles) for o in os]) * opp[:, None, :]], -1)
+            y = np.array([np.flatnonzero((Z == o.started).all(1))[0] for o in os])
+            K = np.concatenate([np.concatenate([C.competition(Z, R[a:a + 256]).astype(np.float32) for a in range(0, len(os), 256)]),
+                                np.stack([C.pair_sums(o.pair) for o in os]).astype(np.float32),
+                                np.stack([C.five_inputs(Z, o.roles, o.five).astype(np.float32) for o in os])], -1)
+            Hn = (np.stack([opening_inputs(o) for o in os]) - self.mu) / self.sd
+            i, j, _ = incidence(n); Pr = np.stack([o.pair[i, j] for o in os])
+            self.groups.append((Z, X, K, y, Hn, Pr))
+        self.d, self.k, self.p = self.groups[0][1].shape[-1], self.groups[0][2].shape[-1], self.groups[0][4].shape[-1]
+
+    def batches(self):
+        for Z, X, K, y, Hn, Pr in self.groups:
+            b = max(1, CELLS // len(Z))
+            for a in range(0, len(y), b):
+                yield Z, X[a:a + b], K[a:a + b], y[a:a + b], Hn[a:a + b], Pr[a:a + b]
+
+
+def _forward(t, Z, X, K, Hn, Pr, y=None):
+    """Energies u (b, C); given the observed fives y, also the summed log loss and its gradient."""
+    A = np.tanh(Hn @ t["W"] + t["b"]); s = X @ t["wl"] + A @ t["a"]; u = s @ Z.T + (K @ t["wc"].astype(np.float32))
+    i, j, M = incidence(Z.shape[1]); Q = np.concatenate([Hn[:, i] + Hn[:, j], Hn[:, i] * Hn[:, j], Pr], -1)
+    B = np.tanh(Q @ t["P"] + t["e"]); u = u + (B @ t["c"]) @ M.T
+    if y is None:
+        return u, None, None
+    q = np.arange(len(y)); top = u.max(1, keepdims=True); ex = np.exp(u - top); sm = ex.sum(1, keepdims=True)
+    loss = float((top[:, 0] + np.log(sm[:, 0]) - u[q, y]).sum()); r = ex / sm; r[q, y] -= 1.0; g = {}
+    gs = r @ Z; g["wl"] = _sum2(gs[..., None], X)[0]; g["wc"] = (r.astype(np.float32)[:, None, :] @ K).sum((0, 1)).astype(np.float64)
+    g["a"] = _sum2(gs[..., None], A)[0]; dp = gs[..., None] * t["a"] * (1 - A * A); g["W"] = _sum2(Hn, dp); g["b"] = dp.sum((0, 1))
+    gp = r @ M; g["c"] = _sum2(gp[..., None], B)[0]; dq = gp[..., None] * t["c"] * (1 - B * B); g["P"] = _sum2(Q, dq); g["e"] = dq.sum((0, 1))
+    return u, loss, g
+
+
+def objective(theta, data: _Data, sh: dict, penalty: float, ridge: float) -> tuple[float, np.ndarray]:
+    """The mean log loss with the penalties, and its exact gradient."""
+    t = _unpack(theta, sh); tot = 0.0; grad = {n: np.zeros(s) for n, s in sh.items()}
+    for Z, X, K, y, Hn, Pr in data.batches():
+        _, loss, g = _forward(t, Z, X, K, Hn, Pr, y); tot += loss
+        for n in g:
+            grad[n] += g[n]
+    tot /= data.n; out = []
+    for n in sh:
+        w = ridge if n in ("wl", "wc") else penalty; tot += 0.5 * w * float((t[n] ** 2).sum()); out.append((grad[n] / data.n + w * t[n]).ravel())
+    return tot, np.concatenate(out)
+
+
+def start(sh: dict, chart) -> np.ndarray:
+    """theta at the start: the chart's linear weights, the networks' drawn with seed 0, their output weights zero."""
+    rng = np.random.default_rng(0); t = {n: rng.normal(0, 1 / np.sqrt(s[0]), s) if n in ("W", "P") else np.zeros(s) for n, s in sh.items()}
+    t["wl"][:] = np.r_[chart.priority, chart.vacancy, chart.opponent]; t["wc"][:] = np.r_[chart.pair, chart.five]
+    return np.concatenate([t[n].ravel() for n in sh])
+
+
+def fit(ops: list, chart, penalty: float = PENALTY, steps: int = STEPS, ridge: float | None = None):
+    """The chart with its linear weights refitted and the networks beside them, from ``chart`` (fitted to ``ops`` with every input)."""
+    from scipy.optimize import minimize
+
+    from nba_depth_chart import chart as C
+    if (len(chart.priority), len(chart.vacancy), len(chart.pair), len(chart.five)) != (len(C.PRIORITY), len(VACANCY), len(C.PAIR), len(C.FIVE)):
+        raise ValueError("the network is fitted beside a chart with every input")
+    ridge = C.RIDGE if ridge is None else ridge; data = _Data(ops, chart.opponent_mean); sh = _shapes(data.d, data.k, data.p)
+    res = minimize(objective, start(sh, chart), args=(data, sh, penalty, ridge), jac=True, method=C.SOLVER, options=dict(C.SOLVER_OPTIONS, maxiter=int(steps)))
+    t = _unpack(res.x, sh); np_, nv = len(C.PRIORITY), len(VACANCY); nq = len(C.PAIR)
+    report = dict(n_openings=len(ops), mean_loss=float(res.fun), converged=bool(res.success), steps=int(res.nit), maxiter=int(steps), message=str(res.message),
+                  penalty=penalty, start=dict(chart.report))
+    net = Net(data.mu, data.sd, t["W"].copy(), t["b"].copy(), t["a"].copy(), t["P"].copy(), t["e"].copy(), t["c"].copy(), dict(penalty=penalty, steps=int(res.nit)))
+    wl, wc = t["wl"], t["wc"]
+    return C.Chart(wl[:np_].copy(), wl[np_:np_ + nv].copy(), wl[np_ + nv:].copy(), wc[:nq].copy(), chart.opponent_mean, report, chart.dnp_reason_out, wc[nq:].copy(),
+                   dict(chart.constants), net)

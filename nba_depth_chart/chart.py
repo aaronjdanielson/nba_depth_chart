@@ -24,7 +24,10 @@ features, so a chart with them uses all twenty.
 Who was available and the fixed numbers are a chart's own too (``Chart.dnp_reason_out``, ``Chart.constants``): a chart fitted
 from 21 December 2026 counts out a player the box score marks DNP for a reason other than the coach's decision, and one fitted
 from 22 December 2026 may walk the games with numbers of its own (``replacement.CONSTANTS``). A chart saved before then counts
-every DNP as available and used the numbers of ``replacement.CONSTANTS``, and its tables are written as before."""
+every DNP as available and used the numbers of ``replacement.CONSTANTS``, and its tables are written as before.
+
+A chart may also have a learned energy beside the linear one (``net.py``, ``Chart.net``): a player network added to each
+player's score and a pair network to each five's energy. Only a chart saved with one has it."""
 from __future__ import annotations
 
 import json
@@ -37,6 +40,7 @@ from pathlib import Path
 import numpy as np
 
 from nba_depth_chart.history import FEATURES, MARGIN_CLIP
+from nba_depth_chart.net import Net
 from nba_depth_chart.replacement import CONSTANTS, FIXED, PAIR_HISTORY, VACANCY, pair_inputs, vacancy_inputs
 
 CLOCK = ["start_long_logit", "start_short", "minutes_long_48", "played_long", "returning", "new_team", "prev_started", "local_rate",
@@ -197,6 +201,7 @@ class Chart:
     dnp_reason_out: bool = False                # whether a DNP for a reason other than the coach's decision was out (``games.rosters``)
     five: np.ndarray = field(default_factory=lambda: np.zeros(0))       # the terms of the whole five (``FIVE``); none before 22 December 2026
     constants: dict = field(default_factory=lambda: dict(CONSTANTS))     # the fixed numbers it was fitted with (``replacement.CONSTANTS``)
+    net: Net | None = None                      # the learned energy beside the linear one (``net.py``); none before 28 December 2026
 
     @property
     def pair_history(self) -> bool:
@@ -208,19 +213,26 @@ class Chart:
         """The features its priority inputs are made from."""
         return FEATURES[:min(len(self.priority), len(FEATURES))]
 
-    def scores(self, feats, roles, pairs, available, opponent_build=None, members=None, past=None) -> np.ndarray:
+    def scores(self, feats, roles, pairs, available, opponent_build=None, members=None, past=None, vacancy=None) -> np.ndarray:
         """(m,) a player's part of u for tonight's available set. ``members``, ``past``: the row's, for the earlier games like tonight's
-        and a starter's first game back."""
-        v = vacancy_inputs(feats, roles, pairs, available, members, past, self.constants)
-        s = priority_inputs(feats)[:, :len(self.priority)] @ self.priority + v[:, :len(self.vacancy)] @ self.vacancy
+        and a starter's first game back. ``vacancy``: the row's ``vacancy_inputs`` with ``available``, when the caller has them."""
+        v = vacancy_inputs(feats, roles, pairs, available, members, past, self.constants) if vacancy is None else vacancy; f = priority_inputs(feats)
+        s = f[:, :len(self.priority)] @ self.priority + v[:, :len(self.vacancy)] @ self.vacancy
         if opponent_build is not None:
             s = s + build(roles) @ (self.opponent * (np.asarray(opponent_build) - self.opponent_mean))
+        if self.net is not None:
+            s = s + self.net.player(np.concatenate([f, v, roles], 1))
         return s
 
-    def log_probs(self, scores, roles, among=None, pair=None, five=None) -> tuple[np.ndarray, np.ndarray]:
+    def net_inputs(self, feats, roles, vacancy) -> np.ndarray | None:
+        """(m, len(net.names())) the network's inputs of a row's players, with the row's ``vacancy_inputs``; None without a network."""
+        return None if self.net is None else np.concatenate([priority_inputs(feats), vacancy, roles], 1)
+
+    def log_probs(self, scores, roles, among=None, pair=None, five=None, net=None) -> tuple[np.ndarray, np.ndarray]:
         """(log P of every five, (C, m) the fives) among the players ``among`` (bool; default everyone). ``pair``: (m, m,
         len(PAIR_HISTORY)) from ``replacement.pair_inputs``; without it the pair's own history counts for nothing. ``five``: the row's
-        ``five_context``; without it the terms of the whole five count for nothing."""
+        ``five_context``; without it the terms of the whole five count for nothing. ``net``: the players' ``net_inputs``, which a
+        chart with a network needs, with ``pair``."""
         ix = np.flatnonzero(np.ones(len(scores), bool) if among is None else among)
         if len(ix) > MAX_ROSTER:
             ix = np.sort(ix[np.argsort(-scores[ix])[:MAX_ROSTER]])
@@ -229,6 +241,10 @@ class Chart:
             u = u + pair_sums(np.asarray(pair)[np.ix_(ix, ix)])[:, :len(self.pair) - k] @ self.pair[k:]
         if five is not None and len(self.five):
             u = u + five_inputs(Z, roles[ix], five.within(ix))[:, :len(self.five)] @ self.five
+        if self.net is not None:
+            if net is None or pair is None:
+                raise ValueError("a chart with a network needs the players' net_inputs and the pair inputs")
+            u = u + pair_sums(self.net.pair(np.asarray(net)[ix], np.asarray(pair)[np.ix_(ix, ix)])[..., None])[:, 0]
         full = np.zeros((len(Z), len(scores))); full[:, ix] = Z
         return u - np.logaddexp.reduce(u), full
 
@@ -240,6 +256,8 @@ class Chart:
         if len(self.five):
             d["five"] = dict(zip(FIVE, self.five.tolist()))
         d.update(opponent_mean=self.opponent_mean.tolist(), constants={**self.constants, "dnp_reason_out": bool(self.dnp_reason_out)}, report=self.report)
+        if self.net is not None:
+            d["net"] = self.net.to_dict()
         Path(path).write_text(json.dumps(d, indent=1))
 
     @staticmethod
@@ -248,7 +266,8 @@ class Chart:
         ``replacement.FIXED`` with another value than its own. The priority, vacancy, pair and five inputs of an earlier chart may
         stop short of this code's (a leading part of them, in order): the inputs added since are then left out. The other constants
         are the chart's own; one it was saved without has the value of ``replacement.CONSTANTS``, which every chart had before it
-        could have its own. ``dnp_reason_out`` may be either; a chart saved before it existed counted every DNP as available."""
+        could have its own. ``dnp_reason_out`` may be either; a chart saved before it existed counted every DNP as available. A network
+(``net``) must have this code's inputs, and the chart beside it every input."""
         d = json.loads(Path(path).read_text())
         for part, names, least in (("priority", PRIORITY, len(CLOCK)), ("vacancy", VACANCY, 0), ("opponent", OPPONENT, len(OPPONENT)), ("pair", PAIR, len(PAIR_ROLES)),
                                    ("five", FIVE, 0)):
@@ -256,8 +275,13 @@ class Chart:
             if have != names[:len(have)] or len(have) < least:
                 raise ValueError(f"{path}: {part} inputs {have} are not this code's {names}")
         constants, rule = own_constants(path, d.get("constants", {}))
+        net = None
+        if "net" in d:
+            net = Net.from_dict(d["net"], path)
+            if [len(d[k]) for k in ("priority", "vacancy", "pair")] + [len(d.get("five", {}))] != [len(PRIORITY), len(VACANCY), len(PAIR), len(FIVE)]:
+                raise ValueError(f"{path}: a network beside a chart without every input")
         return Chart(*(np.array(list(d[k].values())) for k in ("priority", "vacancy", "opponent", "pair")), np.array(d["opponent_mean"]), d.get("report", {}), rule,
-                     np.array(list(d.get("five", {}).values()), dtype=np.float64), constants)
+                     np.array(list(d.get("five", {}).values()), dtype=np.float64), constants, net)
 
 
 @dataclass
@@ -337,6 +361,9 @@ def score(chart: Chart, ops: list[Opening]) -> dict[str, np.ndarray]:
         s = o.prior[:, :len(chart.priority)] @ chart.priority + o.vacancy[:, :len(chart.vacancy)] @ chart.vacancy
         if o.opponent_build is not None:
             s = s + build(o.roles) @ (chart.opponent * (o.opponent_build - chart.opponent_mean))
-        lp, Z = chart.log_probs(s, o.roles, pair=o.pair, five=o.five); y = int(np.flatnonzero((Z == o.started).all(1))[0]); k = int(np.argmax(lp))
+        x = None if chart.net is None else np.concatenate([o.prior, o.vacancy, o.roles], 1)
+        if x is not None:
+            s = s + chart.net.player(x)
+        lp, Z = chart.log_probs(s, o.roles, pair=o.pair, five=o.five, net=x); y = int(np.flatnonzero((Z == o.started).all(1))[0]); k = int(np.argmax(lp))
         loss.append(-lp[y]); exact.append(k == y); hit.append(Z[k] @ o.started)
     return dict(loss=np.array(loss), exact=np.array(exact, float), hit=np.array(hit))
