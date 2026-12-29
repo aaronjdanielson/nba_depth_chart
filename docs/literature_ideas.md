@@ -306,7 +306,8 @@ walk with shooting from three. A player's clock carries real signal but is alrea
 
 The chart is an energy-based model: $P(F \mid A) \propto \exp u(F)$ over every five $F$ of the available players $A$, with
 $u$ linear in the chart's inputs. This idea keeps that energy and adds a small network $g(F)$ to it, to find interactions the
-inputs do not spell out. $x_j$ is a player's starting-order, missing-starter and position inputs (39), standardized on the
+inputs do not spell out. $x_j$ is a player's starting-order, missing-starter and position inputs (42: the chart's 28 priority and 8 vacancy inputs,
+his position step as five 0/1 entries and his scaled height; written 39 here at first, corrected 28 December), standardized on the
 fit's seasons; $q_{ij}$ the chart's four pair inputs (`experiments/neural_energy.py`).
 
 **Forms**, each M0 with:
@@ -366,5 +367,5 @@ are not scored by either. The user put the chart in service on 28 December 2026.
 
 **What the fit did.** Fitted together, the network took over most of the linear weights' work: the penalty took the player network's
 output weights to about 1e-8, the largest linear weight fell from 4.5 to 0.13, and the linear part of a player's score (`priority`)
-varies a quarter as much within a team-game (sd 0.63 against 2.65). The pair network sees each player through $h_i + h_j$ in four pairs
+varies a quarter as much within a team-game (sd 0.63 against 2.65). The pair network sees each player through $x_i + x_j$ (scaled) in four pairs
 of every five, so it carries his own record as well as the pair's.

@@ -171,6 +171,7 @@ The half-time five and the minutes come from the stints as recorded, not rounded
 $\pm30$ and divided by ten, and $\log(1+r)$ of the starts in a row $r$. The margin is the one new read from the hub: the points of \code{games}.
 
 \subsection{Position and height}
+\label{sec:position}
 The league lists five steps from guard to center (guard, guard-forward, forward, forward-center, center). $k_i\in\{0,\dots,4\}$ is the step of
 player $i$ and $d_{ij}=|k_i-k_j|$ the number of steps between two players. $g_i$ and $b_i$ indicate the two guard steps and the two big steps, and $h_i$ is
 height in inches, less 78.2 and divided by 3.3.
@@ -717,27 +718,53 @@ scores to the fourth decimal; fitted to 2022--23 and before, it scores 0.871155 
 
 \subsection{A learned energy beside the chart}
 \label{sec:net}
-The law~\eqref{eq:law} is a Boltzmann distribution over the fives whose energy $u$ is linear in the inputs. The version \code{2026-12-28_pair_net}
-(\code{net.py}) keeps that energy and adds a player network and a pair network to it:
+The law~\eqref{eq:law} is a Boltzmann distribution over the fives whose energy $u$ is linear in the weights $w$. The chart in service,
+\code{2026-12-28_pair_net} (\code{net.py}), keeps that energy and adds a learned one, $\nu$, made of a \emph{player network} $\nu_1$ and a
+\emph{pair network} $\nu_2$:
 \begin{equation}\label{eq:net}
- u'(S)=u(S)+\sum_{j\in S}a^\top\tanh\bigl(W\tilde x_j+b\bigr)+\sum_{\{i,j\}\subseteq S}c^\top\tanh\bigl(P\,[\tilde x_i+\tilde x_j,\ \tilde x_i\odot\tilde x_j,\ q_{ij}]+e\bigr),
+\begin{aligned}
+ P(S\mid A,O)&\propto\exp\bigl(u(S)+\nu(S)\bigr),\qquad \nu(S)=\sum_{j\in S}\nu_1(j)+\sum_{\{i,j\}\subseteq S}\nu_2(i,j),\\
+ \nu_1(j)&=\mathbf a^{(1)\top}\tanh\bigl(\mathbf W^{(1)}\tilde{\mathbf r}_j+\mathbf b^{(1)}\bigr),\\
+ \nu_2(i,j)&=\mathbf a^{(2)\top}\tanh\bigl(\mathbf W^{(2)}\,[\,\tilde{\mathbf r}_i+\tilde{\mathbf r}_j;\ \tilde{\mathbf r}_i\odot\tilde{\mathbf r}_j;\ c^{\mathrm H}_{ij}\,]+\mathbf b^{(2)}\bigr).
+\end{aligned}
 \end{equation}
-where $\tilde x_j=(x_j-\mu)/\sigma$ is player $j$'s 42 inputs scaled by their mean and standard deviation over the fitted openings' available players: his 28
-priority inputs, his 8 vacancy inputs with the available set $A$, and his roles (the five positions as 0/1 and the scaled height); $q_{ij}$ is the pair's
-four inputs of its own history, as in $\phi_{ij}$. The player network has 16 hidden units and the pair network 8: 1,424 weights beside the chart's 59, stored
-in \code{chart.json} under \code{net} with $\mu$ and $\sigma$. The player network's part is added to the player's own term, so it also counts in the cut of a
-list to 22; the pair network's to each five.
+The symbols:
+\begin{itemize}
+\item $\mathbf r_j=(x_j,\,z_j(A),\,\mathbf 1_{k_j},\,h_j)$, player $j$'s 42 inputs: the 28 priority inputs $x_j$ of $\theta_j$, the 8 vacancy inputs $z_j(A)$ of
+$v_j(A)$ with tonight's available set, the one-hot vector $\mathbf 1_{k_j}\in\{0,1\}^5$ of his position step $k_j$, and his scaled height $h_j$
+(Section~\ref{sec:position}; zero for a player with no listed height).
+\item $\tilde{\mathbf r}_j=(\mathbf r_j-\boldsymbol\mu_r)\oslash\boldsymbol\sigma_r$, the inputs scaled entry by entry: $\boldsymbol\mu_r$ and $\boldsymbol\sigma_r$
+are the mean and standard deviation of each of the 42 entries over the available players of the fitted openings, computed once before the fit and not fitted.
+\item $c^{\mathrm H}_{ij}$, the last four of the pair inputs $c_{ij}$ of $\phi_{ij}$: the pair's own history (the depth edge when both started the last game and
+otherwise, conflict and lift), unscaled.
+\item $[\,\cdot\,;\cdot\,;\cdot\,]$ stacks vectors into one, here of $42+42+4=88$ entries; $\odot$ and $\oslash$ multiply and divide entry by entry; $\tanh$
+acts on each entry.
+\item The networks' weights, superscript (1) for the player network and (2) for the pair network: $\mathbf W^{(1)}\in\mathbb R^{16\times42}$ and
+$\mathbf b^{(1)},\mathbf a^{(1)}\in\mathbb R^{16}$ (16 hidden units); $\mathbf W^{(2)}\in\mathbb R^{8\times88}$ and $\mathbf b^{(2)},\mathbf a^{(2)}\in\mathbb R^{8}$
+(8 hidden units). That is 1,424 weights, written $\vartheta$ together, beside the 59 of $w$. The bold vectors $\mathbf b$ are not the big-man indicators $b_i$.
+\end{itemize}
+$\nu_2$ is symmetric in $i$ and $j$, and neither network has a weight of its own for any player, pair or team. $\nu_1(j)$ is added to player $j$'s own term,
+so it also counts when a list longer than 22 is cut to its best players (Section~\ref{sec:law}); $\nu_2$ is added to each five's energy. In \code{chart.json},
+under \code{net}: \code{mean} and \code{scale} are $\boldsymbol\mu_r$ and $\boldsymbol\sigma_r$; \code{player} holds \code{W} $=\mathbf W^{(1)\top}$ (a row for each
+input), \code{b} $=\mathbf b^{(1)}$ and \code{a} $=\mathbf a^{(1)}$; \code{pair} holds \code{P} $=\mathbf W^{(2)\top}$, \code{e} $=\mathbf b^{(2)}$ and
+\code{c} $=\mathbf a^{(2)}$.
 
-\textbf{Fit.} Penalised maximum likelihood over the same openings and with the same exact sum over every five as Section~\ref{sec:fit}. It starts from the chart
-of 22 December fitted to the same seasons, with the networks' output weights $a$ and $c$ at zero (so the start is that chart) and $W$ and $P$ drawn with seed 0
-from a normal of standard deviation $1/\sqrt{\text{fan-in}}$; all weights, the linear ones included, are then fitted together. The linear weights keep the ridge
-$\lambda=0.01$ and the networks' weights have their own, also $0.01$, chosen on 2022--23 from $0.01$ and $0.001$. The energy is no longer linear in the weights,
-so $J$ is not convex and the estimate depends on the start; L-BFGS-B stops after 3,000 steps, before it has converged ($J/N=0.9353699$), as in the form chosen.
+\textbf{Fit.} $\ell(w,\vartheta)$ is the log-likelihood~\eqref{eq:loglik} with $u+\nu$ as the energy, over the same openings and with the same exact sum over
+every five as Section~\ref{sec:fit}. The weights minimise
+\begin{equation}\label{eq:net-objective}
+ J_\nu(w,\vartheta)=-\ell(w,\vartheta)+\tfrac{\lambda}{2}\|w\|^2+\tfrac{\lambda_\nu}{2}\|\vartheta\|^2,\qquad \lambda=\lambda_\nu=0.01,
+\end{equation}
+$\lambda$ as in Equation~\eqref{eq:objective} and $\lambda_\nu$ chosen on 2022--23 from $0.01$ and $0.001$. The code minimises $J_\nu/N$ with L-BFGS-B and the
+exact gradient. The start: $w$ is $\hat w$ of the chart of 22 December fitted to the same openings; $\mathbf a^{(1)}$, $\mathbf a^{(2)}$, $\mathbf b^{(1)}$ and
+$\mathbf b^{(2)}$ are zero, so $\nu=0$ and the start is that chart; the entries of $\mathbf W^{(1)}$ and $\mathbf W^{(2)}$ are drawn, with seed 0, from normal
+distributions of mean zero and standard deviation $1/\sqrt{42}$ and $1/\sqrt{88}$ (one over the square root of the number of inputs). $\nu$ is not linear in $\vartheta$, so
+$J_\nu$ is not convex and the estimate depends on the start. The solver stops after 3,000 steps, before it has converged ($J_\nu/N=0.9353699$), as in the form
+chosen.
 
 \textbf{Choice and check.} Under a rule written before scoring (\code{docs/literature_ideas.md}, idea 7), three forms were fitted to 2018--19 to 2022--23
 and scored on 2023--24: the player network alone, with the pair network, and with a network over the whole five. With the pair network the loss fell from
 0.8712 to 0.8584 ($-0.0128$, $-0.025$ to $-0.001$), the most of the three; the player network alone gave $-0.0059$, the whole five's $-0.0031$ (interval across
-zero). Fitted to 2023--24 as well and scored once on 2024--25 (\code{scripts/fit.py}, form \code{pair_net}):
+zero). The pair network's form was then fitted to 2018--19 to 2023--24 and scored once on 2024--25 (\code{scripts/fit.py}, form \code{pair_net}):
 
 \begin{center}
 \footnotesize
@@ -757,11 +784,11 @@ Five right & & 70.8\% & 70.9\% & \\
 The gain is in the chances more than in the most likely five: the chart is surer where it is right and less sure where it is wrong. What the linear energy
 misses is mostly between two players.
 
-\textbf{What the fit did.} Fitted together, the networks took over most of the linear weights' work. The penalty took the player network's output weights to
-about $10^{-8}$, so it adds nothing. The pair network sees each player through $\tilde x_i+\tilde x_j$ in four pairs of every five, and so carries his own record
-as well as the pair's. The largest linear weight fell from 4.5 to 0.13, and the linear part of a player's score (\code{priority} in the tables) now varies
+\textbf{What the fit did.} Fitted together, the networks took over most of the linear weights' work. The penalty took the player network's output weights $\mathbf a^{(1)}$ to
+about $10^{-8}$, so $\nu_1$ adds nothing. The pair network sees each player through $\tilde{\mathbf r}_i+\tilde{\mathbf r}_j$ in four pairs of every five, and so
+carries his own record as well as the pair's. The largest entry of $\hat w$ fell from 4.5 to 0.13, and the linear part of a player's score, $\theta_j$ (\code{priority} in the tables), now varies
 about a quarter as much between the players of a team-game (standard deviation 0.63 against 2.65). It is no longer the player's strength on its own: the
-chances, which hold the networks, are. The weights of the tables above are those of the chart of 22 December; \code{docs/production_model.md} gives those of
+chances $p_j(A)$, which hold $\nu$, are. The weights of the tables above are those of the chart of 22 December; \code{docs/production_model.md} gives those of
 the chart in service, with every weight of its networks.
 
 \textbf{Downstream.} With its opening law refitted on this chart, the rotation model forecast the opening five of the 1,038 games of 2024--25 from
@@ -1195,11 +1222,14 @@ vacancy and pair inputs, and the edges of \code{replacements.parquet}, are compu
 Who was available follows the chart as well. With \code{dnp_reason_out} true among a chart's \code{constants}, a DNP for a reason other than the coach's decision
 is out in every table, in \code{available} and in everything computed from it. The columns are those of the chart's form, so
 \code{2026-12-21_depth_edge_availability} writes the columns of the chart of 20 December, with other values. A reader that matches the available players with
-its own must count them the same way. The rotation model's reader does match them (\code{attach_history}). Its release in service since 22 December reads the
+its own must count them the same way. The rotation model's reader does match them (\code{attach_history}). Its release of 22 December read the
 chart of 20 December, which counted every DNP as available, and refuses the builds of a chart with other numbers or another rule: it refits its law on the
 first stored build of the chart in service, and moves its own count of who could play to the corrected rule. For the chart of 22 December its reader computes
 the shapes, the terms of the five, and the inputs with the chart's own numbers; on 22 December its session reported that it reproduces the stored chances of a
-build with that chart. The hub declared the new columns before the chart was put in service.
+build with that chart. The hub declared the new columns before the chart was put in service. Its release in service since 28 December 2026,
+\code{mem_hub1225_v1w_dnp_s0_pnet}, fits its opening law on the build \code{2026-12-27_6123a3e32c1c} of the chart in service, computes the networks
+(\code{spoke_chart.Net}), and reads the past states \code{2024-25_4136155c3495}; this spoke pins that build in the handoff (\code{PINNED.json}) so the hub
+keeps it while the release is in service.
 
 \textbf{The weights belong to whatever was calibrated to them.} A model that adds these scores to its own should keep its own copy of the weights, read only
 the data afresh, and fit its calibration again before it takes new weights. The rotation model works this way

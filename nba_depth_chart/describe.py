@@ -234,20 +234,22 @@ def _networks(net: dict) -> list[str]:
     """The networks' weights and scaling, every number to the last digit."""
     W, P = net["player"]["W"], net["pair"]["P"]; line = lambda v: " ".join(exact(x) for x in v)                  # noqa: E731
     out = [f"### Networks ({_net_count(net):,})", "",
-           "In `chart.json` under `net`. A player's inputs $x_j$ are scaled as $h_j = (x_j - \\text{mean}) / \\text{scale}$:", "",
+           "In `chart.json` under `net`; the symbols are those of \"What it computes\". The scaling of $\\mathbf r_j$: `mean` is $\\boldsymbol\\mu_r$ and "
+           "`scale` is $\\boldsymbol\\sigma_r$:", "",
            "| | input | meaning | mean | scale |", "|---:|---|---|---|---|"]
     out += [f"| {k + 1} | `{x}` | {INPUTS.get(x, ROLE_INPUTS.get(x, ''))} | `{exact(m)}` | `{exact(sc)}` |"
             for k, (x, m, sc) in enumerate(zip(net["inputs"], net["mean"], net["scale"]))] + [""]
     top = max(abs(x) for x in net["player"]["a"]); part = top * len(net["player"]["a"])
-    out += [f"The penalty has taken the player network's output weights $a$ to at most {top:.1g} in size, so its part of a player's score is under "
+    out += [f"The penalty has taken the player network's output weights $\\mathbf a^{{(1)}}$ to at most {top:.1g} in size, so its part of a player's score is under "
             f"{part:.1g}: it adds nothing, and the gain over the linear chart is the pair network's.", ""] if part < 1e-6 else []
-    out += [f"**Player network** ({len(W)} inputs × {len(W[0])} hidden units). $W$, a row for each input and a number for each hidden unit, then $b$ and $a$:",
+    out += [f"**Player network** ({len(W)} inputs, {len(W[0])} hidden units). `player.W` is $\\mathbf W^{{(1)\\top}}$: a row for each input and a number "
+            "for each hidden unit. Then `player.b` $= \\mathbf b^{(1)}$ and `player.a` $= \\mathbf a^{(1)}$:",
             "", "```text"]
     out += [f"{r:<30} {line(v)}" for r, v in zip(net["inputs"], W)] + [f"{'b':<30} {line(net['player']['b'])}", f"{'a':<30} {line(net['player']['a'])}", "```", ""]
     names = [f"sum {x}" for x in net["inputs"]] + [f"product {x}" for x in net["inputs"]] + list(net["pair_inputs"])
     assert len(names) == len(P)
     out += [f"**Pair network** ({len(P)} inputs: the sum and the product of the two players' scaled inputs, then the pair's history; {len(P[0])} hidden "
-            "units). $P$, then $e$ and $c$:", "", "```text"]
+            "units). `pair.P` is $\\mathbf W^{(2)\\top}$, a row for each input; then `pair.e` $= \\mathbf b^{(2)}$ and `pair.c` $= \\mathbf a^{(2)}$:", "", "```text"]
     out += [f"{r:<34} {line(v)}" for r, v in zip(names, P)] + [f"{'e':<34} {line(net['pair']['e'])}", f"{'c':<34} {line(net['pair']['c'])}", "```", ""]
     return out
 
@@ -298,29 +300,45 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
     sizes = {b: len(d.get(b, {})) for b, _, _ in BLOCKS}
     out += ["## What it computes", "",
             "For a team's available players $A$ and its opponent $O$, every five $S \\subseteq A$ starts with probability", "",
-            "```math", r"\begin{aligned}", r"P(S \mid A, O) &= \frac{\exp u(S)}{\sum_{B \subseteq A,\ |B| = 5} \exp u(B)} \\",
+            "```math", r"\begin{aligned}", (r"P(S \mid A, O) &= \frac{\exp\bigl(u(S) + \nu(S)\bigr)}{\sum_{B \subseteq A,\ |B| = 5} \exp\bigl(u(B) + \nu(B)\bigr)} \\" if net else
+                                       r"P(S \mid A, O) &= \frac{\exp u(S)}{\sum_{B \subseteq A,\ |B| = 5} \exp u(B)} \\"),
             r"u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in S} \phi_{ij}" + (r" + \psi(S)" if sizes["five"] else "")
-            + (r" + \nu(S)" if net else ""),
+            + (r" \\" if net else ""),
+            *([r"\nu(S) &= \textstyle\sum_{j \in S} \nu_1(j) + \sum_{i < j \in S} \nu_2(i, j)"] if net else []),
             r"\end{aligned}", "```", "", "```math", r"\begin{aligned}",
             r"\theta_i &= \textstyle\sum_k w^{\text{priority}}_k\, x_{ik} && \text{" + f"{sizes['priority']}" + r" inputs} \\",
             r"v_i(A) &= \textstyle\sum_k w^{\text{vacancy}}_k\, z_{ik}(A) && \text{" + f"{sizes['vacancy']}" + r" inputs} \\",
             r"m_i(O) &= \textstyle\sum_k w^{\text{opponent}}_k\, b_{ik}\, (\delta_{O,k} - \bar\delta_k) && \text{" + f"{sizes['opponent']}" + r" inputs} \\",
             r"\phi_{ij} &= \textstyle\sum_k w^{\text{pair}}_k\, c_{ijk} && \text{" + f"{sizes['pair']}" + r" inputs}" + (r" \\" if sizes["five"] else "")]
     out += [r"\psi(S) &= \textstyle\sum_k w^{\text{five}}_k\, f_k(S) && \text{" + f"{sizes['five']}" + r" inputs}" + (r" \\" if net else "")] if sizes["five"] else []
-    out += [r"\nu(S) &= \textstyle\sum_{j \in S} a^\top \tanh(W h_j + b) + \sum_{i < j \in S} c^\top \tanh\bigl(P\,[h_i + h_j,\ h_i \odot h_j,\ q_{ij}] + e\bigr)"
-            r" && \text{two networks}"] if net else []
+    out += [r"\nu_1(j) &= \mathbf a^{(1)\top} \tanh\bigl(\mathbf W^{(1)} \tilde{\mathbf r}_j + \mathbf b^{(1)}\bigr) && \text{the player network} \\",
+            r"\nu_2(i, j) &= \mathbf a^{(2)\top} \tanh\bigl(\mathbf W^{(2)} [\,\tilde{\mathbf r}_i + \tilde{\mathbf r}_j;\ \tilde{\mathbf r}_i \odot \tilde{\mathbf r}_j;\ "
+            r"c^{\mathrm H}_{ij}\,] + \mathbf b^{(2)}\bigr) && \text{the pair network}"] if net else []
     out += [r"\end{aligned}", "```"]
     out += ["", "Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to "
-            "start is the sum of the probabilities of the fives that hold them; the chances of the available players add up to five. Only "
+            "start is the sum of the probabilities of the fives that hold him; the chances of the available players add up to five. Only "
             "differences between players count: there is no intercept. $b_i$ is (guard, big, height) of player $i$ and $\\delta_O$ the same of the opponent's "
             "available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) $m_i$ is left out."
             + (" $\\psi(S)$ scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how "
                "often it started the season's earlier games." if sizes["five"] else "")
-            + (f" $\\nu(S)$ is a learned energy beside the linear one (`net.py`): a player network with {len(net['player']['a'])} hidden units and a pair "
-               f"network with {len(net['pair']['c'])}. $h_j$ holds player $j$'s {len(net['inputs'])} inputs, scaled: his priority inputs, his vacancy inputs "
-               "and his roles (the five positions as 0 or 1 and his height); $q_{ij}$ is the pair's own history "
-               f"({', '.join(f'`{n}`' for n in net['pair_inputs'])}), unscaled. The player network's part counts in his score, and so in the cut "
-               "of a long list below." if net else ""), ""]
+            + (" $\\nu$ is a learned energy beside the linear one $u$ (`net.py`)." if net else ""), ""]
+    if net:
+        n, h1, h2, nq = len(net["inputs"]), len(net["player"]["a"]), len(net["pair"]["c"]), len(net["pair_inputs"])
+        out += ["The networks' symbols:", "",
+                f"- $\\mathbf r_j = (x_j, z_j(A), \\mathbf 1_{{k_j}}, h_j)$: player $j$'s {n} inputs. $x_j$ and $z_j(A)$ are his priority and vacancy inputs "
+                "(the vectors of $x_{ik}$ and $z_{ik}(A)$ above), $\\mathbf 1_{k_j}$ is 1 at his listed position step (guard, guard-forward, forward, "
+                "forward-center, center) and 0 elsewhere, and $h_j$ is his height, scaled (0 with no listed height).",
+                "- $\\tilde{\\mathbf r}_j = (\\mathbf r_j - \\boldsymbol\\mu_r) \\oslash \\boldsymbol\\sigma_r$: the inputs scaled entry by entry by their mean "
+                "and standard deviation over the available players of the fitted openings (computed once before the fit, not fitted; the table below).",
+                f"- $c^{{\\mathrm H}}_{{ij}}$: the last {nq} of the pair inputs $c_{{ijk}}$, the pair's own history "
+                f"({', '.join(f'`{x}`' for x in net['pair_inputs'])}), unscaled.",
+                f"- $[\\,\\cdot\\,;\\cdot\\,;\\cdot\\,]$ stacks vectors into one, here of {n} + {n} + {nq} = {2 * n + nq} entries; $\\odot$ and $\\oslash$ "
+                "multiply and divide entry by entry; $\\tanh$ acts on each entry.",
+                f"- The weights, (1) for the player network and (2) for the pair network: $\\mathbf W^{{(1)}}$ is {h1} × {n} and $\\mathbf b^{{(1)}}, \\mathbf a^{{(1)}}$ "
+                f"have {h1} entries ({h1} hidden units); $\\mathbf W^{{(2)}}$ is {h2} × {2 * n + nq} and $\\mathbf b^{{(2)}}, \\mathbf a^{{(2)}}$ have {h2}. "
+                "The bold $\\mathbf b$ are not the builds $b_i$.", "",
+                "$\\nu_2$ is symmetric in $i$ and $j$; no player, pair or team has a weight of its own. $\\nu_1(j)$ is added to player $j$'s own term, so it "
+                "also counts in the cut of a long list below; $\\nu_2$ is added to each five's energy.", ""]
     graph = ("who has come in for whom during games and who started more often when another was out"
              + (", who stands behind whom, conflict and lift" if sizes["pair"] > 3 else ""))
     out += [f"Only the weights{', the networks' if net else ''} and δ̄ are learned from data, once, and every team, player and pair shares them. The inputs are counted, not learned: "
@@ -340,8 +358,10 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
             f"{'It converged' if lin.get('converged') else 'It did not report convergence'}{' in ' + format(lin['steps'], ',') + ' steps' if 'steps' in lin else ''}: "
             f"the penalised loss per opening at the optimum is {lin.get('mean_loss', float('nan')):.7f}.",
             *([f"**Networks.** From that chart, its linear weights and the networks' {_net_count(net):,} weights at once, by the same exact likelihood (`net.fit`): "
-               "the networks' output weights start at zero, so the fit starts at the chart above, and their other weights are drawn with seed 0 (normal, sd "
-               f"1/√fan-in). The networks' weights carry the penalty λ = {s.get('penalty', '?')}, the linear weights the ridge above. The inputs are scaled "
+               "$\\mathbf a^{(1)}, \\mathbf a^{(2)}, \\mathbf b^{(1)}, \\mathbf b^{(2)}$ start at zero, so $\\nu = 0$ and the fit starts at the chart above, and the "
+               "entries of $\\mathbf W^{(1)}, \\mathbf W^{(2)}$ are drawn with seed 0 from normals of mean zero and standard deviation one over the square root of "
+               f"the number of inputs. The objective adds $(\\lambda_\\nu/2)\\|\\vartheta\\|^2$ over the networks' weights $\\vartheta$, "
+               f"$\\lambda_\\nu$ = {s.get('penalty', '?')}, to that of step 2. The inputs are scaled "
                "by the mean and standard deviation of the fitted openings' available players (not iterated). The solver stops at "
                f"{s.get('maxiter', '?'):,} steps, the form chosen and confirmed: {'it converged' if s.get('converged') else 'it had not converged there'}, "
                f"after {s.get('steps', '?'):,} steps, at a penalised loss per opening of {s.get('mean_loss', float('nan')):.7f}. Chosen and confirmed as in "

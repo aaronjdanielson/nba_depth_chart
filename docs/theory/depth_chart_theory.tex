@@ -47,7 +47,7 @@
 \fancyhf{}
 \fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
 \fancyhead[R]{\small\sffamily\color{muted}Theory}
-\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 26 December 2026}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 28 December 2026}
 \fancyfoot[R]{\small\sffamily\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -60,7 +60,7 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 26 December 2026}
+{\small Theory behind \code{nba_depth_chart} \enspace | \enspace 28 December 2026}
 
 \begin{keypoint}
 A depth chart is not a ranking. The theory describes a roster by three things:
@@ -353,8 +353,11 @@ The chart in service from 20 to 22 December 2026 (\code{2026-12-20_depth_edge}) 
 \begin{equation}\label{eq:law}
  P(S\mid A,O)\propto\exp u(S),\qquad u(S)=\sum_{i\in S}\bigl[\theta_i+v_i(A)+m_i(O)\bigr]+\sum_{\{i,j\}\subseteq S}\phi_{ij}.
 \end{equation}
-This is Equation~\eqref{eq:subset} with $Z$ computed exactly. The table sets each part of the theory against it. The chart in service since 22 December,
-\code{2026-12-22_last_game}, adds inputs of the team's last game and a term $\psi(S)$ of the whole five; the specification describes it.
+This is Equation~\eqref{eq:subset} with $Z$ computed exactly. The table sets each part of the theory against it. The chart of 22 December,
+\code{2026-12-22_last_game}, in service to 28 December, adds inputs of the team's last game and a term $\psi(S)$ of the whole five. The chart in service
+since 28 December, \code{2026-12-28_pair_net}, keeps that energy and adds a learned one: a small network scores each pair of the five from both players'
+inputs and their history, fitted together with the linear weights by the same exact likelihood. The law stays a Boltzmann distribution over the fives;
+only its energy is no longer linear in the weights. The specification describes both (its ``A learned energy beside the chart'').
 
 \begin{center}
 \small
@@ -554,7 +557,7 @@ On 22 December 2026 three more were tried, beside the chart of recent play with 
 avenue'').
 \begin{itemize}
 \item \textbf{The composition of the whole five}, as eleven classes of its guards and bigs with a weight each, not as $\log\pi_{c(S)}$. On 2023--24 the
-classes lowered the loss by 0.0032 (90\% interval 0.0009 to 0.0054). They are part of the form chosen that day, fitted as \code{2026-12-22_last_game} and in service since.
+classes lowered the loss by 0.0032 (90\% interval 0.0009 to 0.0054). They are part of the form chosen that day, fitted as \code{2026-12-22_last_game}, in service from 22 to 28 December and the start of the chart in service since.
 \item \textbf{A team's own habit when a starter is missing.} Some coaches start a player who seldom plays, to keep the second unit together, the more so
 when the starter will be out only briefly. The length of the absence does not show it: in 2018--19 to 2022--23 the first reserve took a single missing
 starter's place as often when the absence lasted one game as when it lasted longer (35.7\% of 788 and 35.3\% of 930). Teams differ, though. Over the

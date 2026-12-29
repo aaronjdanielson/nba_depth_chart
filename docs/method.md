@@ -125,7 +125,7 @@ any such game.
 
 ## Recent play, the first game back, and who stands behind the missing
 
-These inputs are in the chart `2026-12-20_recent_play`, and in the chart in service, `2026-12-22_last_game`.
+These inputs are in the chart `2026-12-20_recent_play`, in `2026-12-22_last_game`, and in the chart in service, `2026-12-28_pair_net`.
 
 **Recent play** (`history.History`). Take every earlier game in which the box score lists the player as available, for any team and
 whether or not the rotation is known. For the k-th of K such games let m be minutes, q plus-minus, and s the game score,
@@ -959,7 +959,7 @@ as corrected on 21 December, each chart with its own numbers (`experiments/score
 | 20 December: the pair's own history, like games | 1.2285 | −0.090 [−0.105, −0.075] | 69.6% | 29.3% |
 | recent play | 1.1940 | −0.035 [−0.041, −0.028] | 69.8% | 30.3% |
 | recent play, refitted with who could play corrected | 1.1833 | −0.011 | 69.8% | 30.6% |
-| 22 December, in service | **1.1016** | −0.082 [−0.097, −0.067] | 70.8% | 33.2% |
+| 22 December, in service 22 to 28 December | **1.1016** | −0.082 [−0.097, −0.067] | 70.8% | 33.2% |
 
 From plain to the chart in service: −0.326 [−0.354, −0.298], and the five right +6.1 points [+5.0, +7.3]. With a starter of the last
 game missing (777 openings) the loss falls from 2.569 to 1.957, the five is right 45.8% of the time against 32.8%, and the chance of the
@@ -1001,7 +1001,7 @@ The files follow the chart. With a chart fitted before an input existed, a build
   `plus_minus_short` (in `history` and `current`). There is also no `first_game_back` or `behind_missing` (in `history`).
 - Who was available follows the chart as well. With a chart whose `dnp_reason_out` is true, a DNP for a reason other than the coach's
   decision is out in every table: in `available` and in everything computed from it. The columns are those of the chart's form.
-- With `2026-12-22_last_game`, in service since 22 December, `history` and `current` have the columns of recent play and the six of
+- With `2026-12-22_last_game` (in service from 22 to 28 December) and `2026-12-28_pair_net` (since 28 December), `history` and `current` have the columns of recent play and the six of
   the last game, and `history` has
   `first_game_back` and `behind_missing`. Its vacancy and pair inputs and the edges of `replacements` are computed with its own numbers.
 

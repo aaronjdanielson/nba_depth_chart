@@ -27,8 +27,9 @@ For a team's available players $A$ and its opponent $O$, every five $S \subseteq
 
 ```math
 \begin{aligned}
-P(S \mid A, O) &= \frac{\exp u(S)}{\sum_{B \subseteq A,\ |B| = 5} \exp u(B)} \\
-u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in S} \phi_{ij} + \psi(S) + \nu(S)
+P(S \mid A, O) &= \frac{\exp\bigl(u(S) + \nu(S)\bigr)}{\sum_{B \subseteq A,\ |B| = 5} \exp\bigl(u(B) + \nu(B)\bigr)} \\
+u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in S} \phi_{ij} + \psi(S) \\
+\nu(S) &= \textstyle\sum_{j \in S} \nu_1(j) + \sum_{i < j \in S} \nu_2(i, j)
 \end{aligned}
 ```
 
@@ -39,11 +40,22 @@ v_i(A) &= \textstyle\sum_k w^{\text{vacancy}}_k\, z_{ik}(A) && \text{8 inputs} \
 m_i(O) &= \textstyle\sum_k w^{\text{opponent}}_k\, b_{ik}\, (\delta_{O,k} - \bar\delta_k) && \text{3 inputs} \\
 \phi_{ij} &= \textstyle\sum_k w^{\text{pair}}_k\, c_{ijk} && \text{7 inputs} \\
 \psi(S) &= \textstyle\sum_k w^{\text{five}}_k\, f_k(S) && \text{13 inputs} \\
-\nu(S) &= \textstyle\sum_{j \in S} a^\top \tanh(W h_j + b) + \sum_{i < j \in S} c^\top \tanh\bigl(P\,[h_i + h_j,\ h_i \odot h_j,\ q_{ij}] + e\bigr) && \text{two networks}
+\nu_1(j) &= \mathbf a^{(1)\top} \tanh\bigl(\mathbf W^{(1)} \tilde{\mathbf r}_j + \mathbf b^{(1)}\bigr) && \text{the player network} \\
+\nu_2(i, j) &= \mathbf a^{(2)\top} \tanh\bigl(\mathbf W^{(2)} [\,\tilde{\mathbf r}_i + \tilde{\mathbf r}_j;\ \tilde{\mathbf r}_i \odot \tilde{\mathbf r}_j;\ c^{\mathrm H}_{ij}\,] + \mathbf b^{(2)}\bigr) && \text{the pair network}
 \end{aligned}
 ```
 
-Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to start is the sum of the probabilities of the fives that hold them; the chances of the available players add up to five. Only differences between players count: there is no intercept. $b_i$ is (guard, big, height) of player $i$ and $\delta_O$ the same of the opponent's available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) $m_i$ is left out. $\psi(S)$ scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how often it started the season's earlier games. $\nu(S)$ is a learned energy beside the linear one (`net.py`): a player network with 16 hidden units and a pair network with 8. $h_j$ holds player $j$'s 42 inputs, scaled: his priority inputs, his vacancy inputs and his roles (the five positions as 0 or 1 and his height); $q_{ij}$ is the pair's own history (`depth_edge_starters`, `depth_edge_other`, `conflict`, `lift`), unscaled. The player network's part counts in his score, and so in the cut of a long list below.
+Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to start is the sum of the probabilities of the fives that hold him; the chances of the available players add up to five. Only differences between players count: there is no intercept. $b_i$ is (guard, big, height) of player $i$ and $\delta_O$ the same of the opponent's available players, weighted by their long start rates. With no opponent known (the forecasts before a team's next game) $m_i$ is left out. $\psi(S)$ scores the five as a whole: its make-up of guards and bigs, how far its height is from that of the team's last five, and how often it started the season's earlier games. $\nu$ is a learned energy beside the linear one $u$ (`net.py`).
+
+The networks' symbols:
+
+- $\mathbf r_j = (x_j, z_j(A), \mathbf 1_{k_j}, h_j)$: player $j$'s 42 inputs. $x_j$ and $z_j(A)$ are his priority and vacancy inputs (the vectors of $x_{ik}$ and $z_{ik}(A)$ above), $\mathbf 1_{k_j}$ is 1 at his listed position step (guard, guard-forward, forward, forward-center, center) and 0 elsewhere, and $h_j$ is his height, scaled (0 with no listed height).
+- $\tilde{\mathbf r}_j = (\mathbf r_j - \boldsymbol\mu_r) \oslash \boldsymbol\sigma_r$: the inputs scaled entry by entry by their mean and standard deviation over the available players of the fitted openings (computed once before the fit, not fitted; the table below).
+- $c^{\mathrm H}_{ij}$: the last 4 of the pair inputs $c_{ijk}$, the pair's own history (`depth_edge_starters`, `depth_edge_other`, `conflict`, `lift`), unscaled.
+- $[\,\cdot\,;\cdot\,;\cdot\,]$ stacks vectors into one, here of 42 + 42 + 4 = 88 entries; $\odot$ and $\oslash$ multiply and divide entry by entry; $\tanh$ acts on each entry.
+- The weights, (1) for the player network and (2) for the pair network: $\mathbf W^{(1)}$ is 16 × 42 and $\mathbf b^{(1)}, \mathbf a^{(1)}$ have 16 entries (16 hidden units); $\mathbf W^{(2)}$ is 8 × 88 and $\mathbf b^{(2)}, \mathbf a^{(2)}$ have 8. The bold $\mathbf b$ are not the builds $b_i$.
+
+$\nu_2$ is symmetric in $i$ and $j$; no player, pair or team has a weight of its own. $\nu_1(j)$ is added to player $j$'s own term, so it also counts in the cut of a long list below; $\nu_2$ is added to each five's energy.
 
 Only the weights, the networks and δ̄ are learned from data, once, and every team, player and pair shares them. The inputs are counted, not learned: each player's record and the edges of the team's replacement graph (who has come in for whom during games and who started more often when another was out, who stands behind whom, conflict and lift) are computed again before every game from the earlier games, with the fixed numbers below. No player or pair has a parameter of its own.
 
@@ -52,7 +64,7 @@ Only the weights, the networks and δ̄ are learned from data, once, and every t
 1. **Openings.** Every regular-season team-game of 2018-19 to 2023-24 whose rotation is known in every second and that had five starters: 14,117. For each, the inputs of every available player as they stood before the game, and the five that started. The inputs come from one walk through the games in date order; all rows of a date are written before any result of that date is read. A player was not available if the official inactive list named them or the box score marked them DND, NWT or INACTIVE, or DNP for a reason other than the coach's decision (injury or illness, rest, suspension, personal reasons, a trade). Anyone who played was available (`games.rosters`, `dnp_reason_out` true).
 2. **Objective.** All 59 weights at once, by penalised maximum likelihood: minimise Σ_g −log P(S_g | A_g, O_g) + (λ/2)‖w‖², λ = 0.01. The likelihood is exact (every five of every available set) and convex, so the optimum is unique.
 3. **Solver.** `scipy.optimize.minimize`, L-BFGS-B, from w = 0 with the exact gradient; maxiter 20000, ftol 1e-13, gtol 1e-08 (the settings in `chart.py`, with the most steps of the form in `scripts/fit.py`); the objective is divided by the number of openings. It converged in 681 steps: the penalised loss per opening at the optimum is 0.9792810.
-4. **Networks.** From that chart, its linear weights and the networks' 1,424 weights at once, by the same exact likelihood (`net.fit`): the networks' output weights start at zero, so the fit starts at the chart above, and their other weights are drawn with seed 0 (normal, sd 1/√fan-in). The networks' weights carry the penalty λ = 0.01, the linear weights the ridge above. The inputs are scaled by the mean and standard deviation of the fitted openings' available players (not iterated). The solver stops at 3,000 steps, the form chosen and confirmed: it had not converged there, after 3,000 steps, at a penalised loss per opening of 0.9353699. Chosen and confirmed as in `docs/literature_ideas.md`, idea 7.
+4. **Networks.** From that chart, its linear weights and the networks' 1,424 weights at once, by the same exact likelihood (`net.fit`): $\mathbf a^{(1)}, \mathbf a^{(2)}, \mathbf b^{(1)}, \mathbf b^{(2)}$ start at zero, so $\nu = 0$ and the fit starts at the chart above, and the entries of $\mathbf W^{(1)}, \mathbf W^{(2)}$ are drawn with seed 0 from normals of mean zero and standard deviation one over the square root of the number of inputs. The objective adds $(\lambda_\nu/2)\|\vartheta\|^2$ over the networks' weights $\vartheta$, $\lambda_\nu$ = 0.01, to that of step 2. The inputs are scaled by the mean and standard deviation of the fitted openings' available players (not iterated). The solver stops at 3,000 steps, the form chosen and confirmed: it had not converged there, after 3,000 steps, at a penalised loss per opening of 0.9353699. Chosen and confirmed as in `docs/literature_ideas.md`, idea 7.
 5. **Not iterated.** δ̄ (`opponent_mean`) is the mean over the fitted openings of a team's own projected build: guards, bigs and height of its available players, weighted by their long start rates. It centres the opponent term and is not penalised.
 6. **Scored** once on the openings of 2024-25 (below). Later seasons are forecast and not scored.
 7. **Reproduce.** The fit is deterministic: on 20 December 2026, refitting the forms of the stored charts of 19 and 20 December returned their weights exactly. With this repository's code:
@@ -166,7 +178,7 @@ from nba_depth_chart import net; chart = net.fit([o for o in ops if o.season <= 
 
 ### Networks (1,424)
 
-In `chart.json` under `net`. A player's inputs $x_j$ are scaled as $h_j = (x_j - \text{mean}) / \text{scale}$:
+In `chart.json` under `net`; the symbols are those of "What it computes". The scaling of $\mathbf r_j$: `mean` is $\boldsymbol\mu_r$ and `scale` is $\boldsymbol\sigma_r$:
 
 | | input | meaning | mean | scale |
 |---:|---|---|---|---|
@@ -213,9 +225,9 @@ In `chart.json` under `net`. A player's inputs $x_j$ are scaled as $h_j = (x_j -
 | 41 | `C` | 1 if listed as a center | `+0.08752154137356273` | `+0.2825978081466974` |
 | 42 | `height` | height, scaled | `+0.10274967661189872` | `+0.9949501654934956` |
 
-The penalty has taken the player network's output weights $a$ to at most 2e-08 in size, so its part of a player's score is under 3e-07: it adds nothing, and the gain over the linear chart is the pair network's.
+The penalty has taken the player network's output weights $\mathbf a^{(1)}$ to at most 2e-08 in size, so its part of a player's score is under 3e-07: it adds nothing, and the gain over the linear chart is the pair network's.
 
-**Player network** (42 inputs × 16 hidden units). $W$, a row for each input and a number for each hidden unit, then $b$ and $a$:
+**Player network** (42 inputs, 16 hidden units). `player.W` is $\mathbf W^{(1)\top}$: a row for each input and a number for each hidden unit. Then `player.b` $= \mathbf b^{(1)}$ and `player.a` $= \mathbf a^{(1)}$:
 
 ```text
 start_long_logit               -6.977104508787004e-10 +6.371763333319868e-10 +4.2379459032100767e-10 -5.436391147327722e-10 +3.012757520701355e-10 +4.1469928247119246e-12 +3.1526044186173675e-10 +4.376362725618446e-10 +3.171183049493612e-10 -4.2737360638888296e-10 +3.3136289813696124e-10 -1.003644397423066e-10 +3.5462187979479336e-10 +3.26602250508235e-10 -7.369205921980743e-10 -3.2072176344871733e-10
@@ -264,7 +276,7 @@ b                              +4.212251264197413e-10 -2.7526491330289594e-10 -6
 a                              -7.1621987567865326e-09 +6.915396933304155e-09 +1.8217184159264144e-08 -6.206199906766251e-09 +3.1015563841685256e-09 -1.3520683308191029e-10 +2.537675666916893e-09 +3.984390967286684e-09 +3.189086666363791e-09 -3.694739550709673e-09 +3.344131197336693e-09 -8.866026061576719e-10 +4.061012997199404e-09 +3.236802931668933e-09 -6.470971382589067e-09 -8.943109561759932e-10
 ```
 
-**Pair network** (88 inputs: the sum and the product of the two players' scaled inputs, then the pair's history; 8 hidden units). $P$, then $e$ and $c$:
+**Pair network** (88 inputs: the sum and the product of the two players' scaled inputs, then the pair's history; 8 hidden units). `pair.P` is $\mathbf W^{(2)\top}$, a row for each input; then `pair.e` $= \mathbf b^{(2)}$ and `pair.c` $= \mathbf a^{(2)}$:
 
 ```text
 sum start_long_logit               -0.05645696084585236 +0.03073714723084444 -0.05744028828529437 -0.09883775989845735 +0.014837584341529032 +0.02528497636841211 +0.021684314361023884 -0.058526377488325065
