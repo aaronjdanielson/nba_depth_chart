@@ -59,4 +59,6 @@ in_service = "artifacts/IN_SERVICE.json"
 [outputs]                       # results the hub imports: one version directory per build
 root = "$PORTAL_HANDOFF_DIR/nba_depth_chart"
 status = "$PORTAL_HANDOFF_DIR/nba_depth_chart/last_run.json"
+# PINNED.json there ({"nba_depth_chart": [<version>, ...]}) names the builds the hub must keep however old: those a release of the
+# rotation model in service was fitted on (2026-12-27_6123a3e32c1c, pair_net, from 2026-12-28). Add, do not replace, when a release needs one.
 in_service = "hub:nba_depth_chart"
