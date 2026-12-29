@@ -90,6 +90,8 @@ STARTER = [f"starter:{n}" for n in BASE]       # the copy for a bench player who
 NAMES = BASE + [f"{r}:{n}" for r in REGIMES for n in BASE] + TOGETHER + [f"{r}:{n}" for r in REGIMES for n in TOGETHER] + STARTER
 _NP = len(BASE) * (1 + len(REGIMES))           # where the pairs' weights begin
 _NQ = _NP + len(TOGETHER) * (1 + len(REGIMES))  # where the starter copy begins
+BLOCKS = ["shared", *REGIMES, "starter"]        # the blocks of weights a build's tables score with, one column each (``Change.blocks``)
+PAIR_BLOCKS = ["shared", *REGIMES]              # those of the pairs' weights
 _ST = BASE.index("started")
 RIDGE = (1e-3, 1e-5)                            # on the shared weights, on the copies (the regimes' and the starters')
 SOLVER_OPTIONS = dict(maxiter=2000)            # the starter copy took 973 steps on 2018-19 .. 2022-23
@@ -321,6 +323,13 @@ class Change:
         who come in."""
         Z, p = self.set_chances(base, regimes, k, pairs)
         return p @ Z
+
+    def blocks(self) -> tuple[np.ndarray, np.ndarray]:
+        """The weights by block, for tables that a reader sums: ((len(BLOCKS), len(entry.NAMES)) each block's weights on the entry law's
+        inputs, (len(PAIR_BLOCKS), len(TOGETHER)) each block's pair weights). At a change, s_j's part from the entry law's inputs is the
+        sum over the blocks that hold: shared, each regime of the change, and starter when j started the game."""
+        W = np.vstack([self.weights[:_NP].reshape(1 + len(REGIMES), len(BASE)), self.weights[_NQ:][None]])[:, :len(E.NAMES)]
+        return W, self.weights[_NP:_NQ].reshape(1 + len(REGIMES), len(TOGETHER))
 
     def save(self, path: Path) -> None:
         d = dict(weights=dict(zip(NAMES, self.weights.tolist())), constants={**self.constants, "dnp_reason_out": bool(self.dnp_reason_out)}, report=self.report)

@@ -73,6 +73,13 @@ def in_service() -> tuple[str, Chart]:
     return version, Chart.load(version_dir(version) / "chart.json")
 
 
+def change_in_service():
+    """The every-change law in service and its version (``change.Change``); None until one is promoted."""
+    from nba_depth_chart.change import Change
+    d = json.loads(IN_SERVICE.read_text()).get("change")
+    return None if d is None else (d["version"], Change.load(version_dir(d["version"], "change") / "change.json"))
+
+
 def entry_in_service() -> tuple[str, Entry] | None:
     """The entry law in service and its version; None until one is promoted."""
     d = json.loads(IN_SERVICE.read_text()).get("entry")

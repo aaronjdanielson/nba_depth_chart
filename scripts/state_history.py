@@ -11,6 +11,9 @@ under the hub's handoff folder, beside this spoke's nightly versions (``hub.OUT`
 
 state_history_current.parquet        ``current`` as it stood on the morning of each game (``tables.state_walk``)
 state_history_replacements.parquet   ``replacements`` likewise
+state_history_entries.parquet        ``entries`` likewise, its scores (``tables.state_entries``), with the every-change law in service
+state_history_unlisted.parquet       ``entries_unlisted`` as it stood on the morning of each date (game_date), likewise
+entry.json, change.json              the laws in service, with the every-change law
 history.parquet                      ``history`` of the same seasons, every game: the season's log a reader of the state needs
 chart.json                           the chart in service (or ``--chart``), whose inputs the tables carry
 provenance.json
@@ -20,7 +23,9 @@ games. The state is over the game's own list (known before it), with the last ga
 (1) the state before every game, with the game's available players, gives that game's ``history`` rows exactly, and (2) on one
 date of each season the state equals what the nightly update would have published that morning, from a walk of the earlier games
 only: every column for a team whose list is its last game's, the inputs of the players on both lists for one whose list changed
-(no result of the game or a later one is in its state). Exits 1 on failure."""
+(no result of the game or a later one is in its state); with the every-change law, (3) the scores of the state's pairs and players
+available for the game equal those of the game's own ``history_replacements`` and ``history_own``, and check 2 covers the entries
+and the unlisted table too. Exits 1 on failure."""
 import argparse
 import hashlib
 import json
@@ -34,11 +39,12 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from nba_depth_chart import hub, provenance  # noqa: E402
-from nba_depth_chart.build import Inputs, in_service, version_dir  # noqa: E402
+from nba_depth_chart.build import Inputs, change_in_service, entry_in_service, in_service, version_dir  # noqa: E402
 from nba_depth_chart.chart import Chart  # noqa: E402
 from nba_depth_chart.games import Listings, rosters  # noqa: E402
 from nba_depth_chart.history import History, load_games  # noqa: E402
-from nba_depth_chart.tables import check, current_tables, history_table, next_rows, state_cut, state_tables, state_walk  # noqa: E402
+from nba_depth_chart.tables import (change_columns, check, current_tables, entries_table, history_table, in_game_tables, next_rows, state_cut,  # noqa: E402
+                                    state_entries, state_tables, state_walk, unlisted_table)
 
 OUT = hub.OUT.parent / "nba_depth_chart_state"
 NO_LEAK = 1e-9                  # check 2: largest difference allowed (the same sums taken in another order)
@@ -57,10 +63,11 @@ def _numbers(a: pd.DataFrame, b: pd.DataFrame, keys: list[str]) -> tuple[float, 
     return max(d, default=0.0), len(b), len(m)
 
 
-def no_leak(chart, cur: pd.DataFrame, rep: pd.DataFrame, games: pd.DataFrame, day: pd.Timestamp) -> float:
+def no_leak(chart, cur: pd.DataFrame, rep: pd.DataFrame, games: pd.DataFrame, day: pd.Timestamp, laws=None, ent=None, unl=None) -> float:
     """Check 2 on one date: the state before its games against ``current_tables`` of a walk of the games before it. Every column,
-    for a team whose list is its last game's; the inputs of the players on both lists, for one whose list changed."""
-    rows, h = Inputs.read(f"{day:%Y-%m-%d}").walk(chart.dnp_reason_out, chart.constants); c2, r2 = current_tables(chart, next_rows(h, rows))
+    for a team whose list is its last game's; the inputs of the players on both lists, for one whose list changed. With ``laws``
+    (entry, change), the same for the entries, and the unlisted table of the date against that of the walk."""
+    rows, h = Inputs.read(f"{day:%Y-%m-%d}").walk(chart.dnp_reason_out, chart.constants); nxt = next_rows(h, rows); c2, r2 = current_tables(chart, nxt)
     ids = set(games.game_id[games.game_date == day].astype(str)); c, r = cur[cur.game_id.astype(str).isin(ids)], rep[rep.game_id.astype(str).isin(ids)]
     worst, same, changed = 0.0, [], []
     for team, mine in c.groupby("team_id"):
@@ -69,11 +76,29 @@ def no_leak(chart, cur: pd.DataFrame, rep: pd.DataFrame, games: pd.DataFrame, da
         if team in changed:
             d, n, f = _numbers(mine[["team_id", "person_id", *chart.features]], theirs[["team_id", "person_id", *chart.features]], ["team_id", "person_id"])
             worst = max(worst, d if f == len(set(mine.person_id) & set(theirs.person_id)) else float("inf"))
-    for a, b, keys in ((c, c2, ["team_id", "person_id"]), (r, r2, ["team_id", "out_person_id", "in_person_id"])):
+    pairs = [(c, c2, ["team_id", "person_id"]), (r, r2, ["team_id", "out_person_id", "in_person_id"])]
+    if laws is not None:
+        e = ent[ent.game_id.astype(str).isin(ids)]; e2 = entries_table(laws[0], chart, nxt, laws[1])[[x for x in e.columns if x not in ("game_id", "game_date")]]
+        pairs.append((e, e2, ["team_id", "out_person_id", "in_person_id"]))
+        u, u2 = unl[unl.game_date == day].drop(columns="game_date"), unlisted_table(laws[0], laws[1], h); d, n, f = _numbers(u, u2, ["out_step", "in_step"])
+        worst = max(worst, d if n == f == len(u) == 25 else float("inf"))
+    for a, b, keys in pairs:
         a, b = a[a.team_id.isin(same)], b[b.team_id.isin(same)]; d, n, f = _numbers(a, b, keys); worst = max(worst, d if n == f == len(a) else float("inf"))
     print(f"check 2, {day:%Y-%m-%d}: {len(same)} teams with the last game's list, every column; {len(changed)} with another list, the inputs of "
           f"players on both; largest difference {worst:.2e}", flush=True)
     return worst if same else float("inf")
+
+
+def check_three(laws, ent: pd.DataFrame, rows: list) -> float:
+    """Check 3: for the pairs and players available for each game, the state's every-change scores against the game's own in-game
+    tables (``in_game_tables`` of the walk's rows): the state is over the same inputs, so they agree but for the order of sums."""
+    rep, own = in_game_tables(laws[0], rows, laws[1]); pc, oc = change_columns(); keys = ["game_id", "team_id", "out_person_id", "in_person_id"]
+    m = ent[keys + pc].merge(rep[keys + pc], on=keys, suffixes=("", "_g")); worst = 0.0 if len(m) == len(rep) else float("inf")
+    o = ent[keys + [c for c in oc if c != "minutes_long_48"] + ["minutes_long_48"]].merge(own.rename(columns={"person_id": "in_person_id"}), on=["game_id", "team_id", "in_person_id"], suffixes=("", "_g"))
+    for frame, cols in ((m, pc), (o, oc)):
+        for c in cols:
+            worst = max(worst, float(np.nanmax(np.abs(frame[c].to_numpy() - frame[c + "_g"].to_numpy()), initial=0.0)))
+    return worst
 
 
 def build(seasons: list[int], version_of: str | None = None, out: Path = OUT) -> str:
@@ -83,23 +108,36 @@ def build(seasons: list[int], version_of: str | None = None, out: Path = OUT) ->
         if Path(out).resolve().is_relative_to(hub.OUT.parent.resolve()):
             raise ValueError(f"{version_of} is not in service: its state goes to a folder of its own (--out), not the hub's handoff")
         name, chart = version_of, Chart.load(version_dir(version_of) / "chart.json")
-    inputs = Inputs.read(date.today().isoformat()); seen = inputs.described()
-    seen.append(dict(name="chart.json", sha256=provenance.file_sha256(version_dir(name) / "chart.json")))
+    inputs = Inputs.read(date.today().isoformat()); seen = inputs.described(); law, every = entry_in_service(), change_in_service()
+    laws = None if every is None or law is None else (law[1], every[1]); files = {"chart.json": version_dir(name) / "chart.json"}
+    if laws is not None:
+        if version_of is not None and version_of != in_service()[0]:
+            raise ValueError("the every-change law's state is written only with the chart in service")
+        files |= {"entry.json": version_dir(law[0], "entry") / "entry.json", "change.json": version_dir(every[0], "change") / "change.json"}
+    seen += [dict(name=n, sha256=provenance.file_sha256(f)) for n, f in files.items()]
     key = hashlib.sha256(json.dumps([seen, provenance.code()["tree_sha256"], seasons], sort_keys=True).encode()).hexdigest()[:12]
     version = f"{label(seasons[0])}_{label(seasons[-1])}_{key}" if len(seasons) > 1 else f"{label(seasons[0])}_{key}"; to = Path(out) / version
     if (to / provenance.FILE).exists():
         print(f"{version} exists"); return version
     h = History(Listings(inputs.seasons, inputs.directory), chart.constants)
     games = load_games(inputs.games, rosters(inputs.box, inputs.inactives, chart.dnp_reason_out), hub.stints)
-    pairs, rows = [], []
+    pairs, rows, unl = [], [], {}
     for s, r in state_walk(games, h, set(seasons)):
         if r.season in seasons:
             rows.append(r)
             if s is not None:
                 pairs.append((s, r))
+                if laws is not None and r.date not in unl:        # the league's means before the date's games: none of its results yet
+                    unl[r.date] = unlisted_table(laws[0], laws[1], h).assign(game_date=r.date)
     print(f"walked: {len(rows)} team-games of {', '.join(map(label, seasons))}, {len(pairs)} with a state", flush=True)
     tables = {"history": history_table(chart, rows)}
-    tables["state_history_current"], tables["state_history_replacements"] = state_tables(chart, pairs)
+    tables["state_history_current"], tables["state_history_replacements"] = state_tables(chart, pairs); three = None
+    if laws is not None:
+        tables["state_history_entries"] = state_entries(laws[0], chart, pairs, laws[1]); tables["state_history_unlisted"] = pd.concat(unl.values(), ignore_index=True)
+        three = check_three(laws, tables["state_history_entries"], [r for _, r in pairs])
+        print(f"check 3: the state's scores against the games' own in-game tables, largest difference {three:.2e}", flush=True)
+        if not three <= NO_LEAK:
+            raise RuntimeError("check 3 failed: the state's every-change scores are not those of the game's own tables")
     a, b = history_table(chart, [state_cut(s, r) for s, r in pairs]), history_table(chart, [r for _, r in pairs]); keys = ["game_id", "team_id", "person_id"]   # check 1
     one = float("inf") if not (a[keys].equals(b[keys]) and all(bool((a[c].isna() == b[c].isna()).all()) for c in a.columns)) else max(
         float(np.nanmax(np.abs(a[c].astype(float).to_numpy() - b[c].astype(float).to_numpy()), initial=0.0)) for c in a.columns if c not in keys and pd.api.types.is_numeric_dtype(a[c]))
@@ -108,19 +146,23 @@ def build(seasons: list[int], version_of: str | None = None, out: Path = OUT) ->
         raise RuntimeError("check 1 failed: the state before a game does not give its history rows")
     g = inputs.games[inputs.games.season.isin(seasons)]; two = {}
     for s in seasons:
-        d = g[g.season == s].game_date.sort_values(); two[label(s)] = no_leak(chart, tables["state_history_current"], tables["state_history_replacements"], g, d.iloc[len(d) // 2])
+        d = g[g.season == s].game_date.sort_values()
+        two[label(s)] = no_leak(chart, tables["state_history_current"], tables["state_history_replacements"], g, d.iloc[len(d) // 2], laws,
+                                tables.get("state_history_entries"), tables.get("state_history_unlisted"))
         if not two[label(s)] <= NO_LEAK:
             raise RuntimeError(f"check 2 failed in {label(s)}: the state is not what the nightly update would have published that morning")
     check(tables)
     tmp = Path(out) / f".{version}.partial"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
     for n, d in tables.items():
         d.to_parquet(tmp / f"{n}.parquet", index=False)
-    shutil.copy2(version_dir(name) / "chart.json", tmp / "chart.json")
-    settings = dict(chart=name, seasons=[label(s) for s in seasons], rows={n: len(d) for n, d in tables.items()},
+    for n, f in files.items():
+        shutil.copy2(f, tmp / n)
+    settings = dict(chart=name, **({} if laws is None else dict(entry=law[0], change=every[0])), seasons=[label(s) for s in seasons], rows={n: len(d) for n, d in tables.items()},
                     without_state="a team's first game of a season", list="the game's own list (known before it)",
                     available="those of the team's last game (available_last_game), as in current")
     provenance.write(tmp, spoke="nba_depth_chart", output="nba_depth_chart_state", version=version, inputs=seen, settings=settings,
-                     scores={"check 1, largest difference": one, **{f"check 2 {k}, largest difference": v for k, v in two.items()}})
+                     scores={"check 1, largest difference": one, **{f"check 2 {k}, largest difference": v for k, v in two.items()},
+                             **({} if three is None else {"check 3, largest difference": three})})
     tmp.rename(to); print(f"wrote {to}")
     return version
 

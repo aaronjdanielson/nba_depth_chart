@@ -13,7 +13,7 @@ from nba_depth_chart.games import PERIOD_S, T_REG
 from nba_depth_chart.history import FEATURES, History, Row
 from nba_depth_chart.replacement import CONSTANTS
 from test_chart import OWN, listings
-from test_entry import made_up_game
+from test_entry import made_up_game, walked  # noqa: F401  (walked is a fixture)
 
 
 def test_the_second_of_a_clock_reading():
@@ -229,3 +229,52 @@ def test_a_version_fitted_before_the_starter_copy(tmp_path):
     (tmp_path / "bad.json").write_text(json.dumps(dict(weights=d, constants=dict(OWN, dnp_reason_out=True))))
     with pytest.raises(ValueError, match="not this code's.*a starter copy without the pair inputs"):
         K.Change.load(tmp_path / "bad.json")
+
+
+def test_the_build_tables_by_block_give_the_law_back(walked):
+    """The every-change law's columns of history_replacements and history_own, summed over the blocks that hold at a change, give
+    the part of s_j from the entry law's inputs and the pair term of two who come in together; entries carries the same scores."""
+    from test_chart import some_chart
+    from nba_depth_chart.tables import change_columns, check, entries_table, in_game_tables, next_rows
+    rows, h = walked; rng = np.random.default_rng(7); law = K.Change(rng.normal(size=len(K.NAMES)), dict(CONSTANTS))
+    entry = E.Entry(rng.normal(size=len(E.NAMES)), dict(CONSTANTS)); rep, own = in_game_tables(entry, rows, law)
+    check({"history_replacements": rep, "history_own": own}); pair_cols, own_cols = change_columns()
+    assert set(pair_cols) <= set(rep.columns) and set(own_cols) <= set(own.columns) and (rep.dtypes[pair_cols] == "float64").all()
+    plain, _ = in_game_tables(entry, rows); np.testing.assert_array_equal(rep[plain.columns].to_numpy(), plain.to_numpy())
+    r = next(x for x in reversed(rows) if x.available.sum() >= 8); a = np.flatnonzero(r.available); M = r.members
+    d = rep[(rep.game_id == r.game_id) & (rep.team_id == r.team_id)].set_index(["out_person_id", "in_person_id"])
+    o = own[(own.game_id == r.game_id) & (own.team_id == r.team_id)].set_index("person_id")
+    c = E.counted(r.feats, r.roles, r.pairs, CONSTANTS); out, stay, bench = a[:2], a[2:5], a[5:]; regimes = [True, False, True, False]
+    W, _ = law.blocks(); U = W[-1]; on = ["shared"] + [g for g, x in zip(K.REGIMES, regimes) if x]
+    for q, b in enumerate(bench):
+        started = q == 0; blocks = on + (["starter"] if started else [])
+        w = law.effective(regimes)[:len(E.NAMES)] + started * U
+        want = E.Entry(w, dict(CONSTANTS)).scores(c, out, stay, [b])[0]
+        got = sum(d.loc[(M[x], M[b]), f"leave_score_{k}"] for x in out for k in blocks) + sum(d.loc[(M[x], M[b]), f"stay_score_{k}"] for x in stay for k in blocks)
+        got += sum(o.loc[M[b], f"own_score_{k}"] for k in blocks)
+        np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-12)
+    x, y = bench[:2]; got = sum(d.loc[(M[x], M[y]), f"together_score_{k}"] for k in on)
+    np.testing.assert_allclose(got, c.stay[y, x] @ law.effective_pairs(regimes), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(o.loc[M[a], "minutes_short"], r.feats[a, FEATURES.index("minutes_short")])
+    np.testing.assert_allclose(o.loc[M[a], "minutes_long_48"], r.feats[a, FEATURES.index("minutes_long")] / 48)
+    nxt = next_rows(h, rows); chart = some_chart(rng); t = entries_table(entry, chart, nxt, law); check({"entries": t})
+    for k, b in enumerate(K.BLOCKS):
+        t1 = entries_table(E.Entry(W[k], dict(CONSTANTS)), chart, nxt)
+        for part in ("leave", "stay", "own"):
+            np.testing.assert_allclose(t[f"{part}_score_{b}"], t1[f"{part}_score"], rtol=1e-12, atol=1e-12)
+
+
+def test_the_unlisted_table_is_what_the_walk_gives_a_new_player(walked):
+    """A player new to the league added to a team's list: his own inputs, and those of every pair he is in, are the table's rows for
+    the two position steps."""
+    from nba_depth_chart.tables import check, next_rows, unlisted_table
+    rows, h = walked; rng = np.random.default_rng(9); law = K.Change(rng.normal(size=len(K.NAMES)), dict(CONSTANTS))
+    entry = E.Entry(rng.normal(size=len(E.NAMES)), dict(CONSTANTS)); u = unlisted_table(entry, law, h); check({"entries_unlisted": u})
+    assert len(u) == 25; u = u.set_index(["out_step", "in_step"])
+    r = next_rows(h, rows)[0]; new = 10 ** 9; members = np.r_[r.members, new]
+    F, R, P = h.before(r.team_id, r.season, members); c = E.counted(F, R, P, CONSTANTS); m = len(members) - 1
+    step = lambda k: int(np.argmax(R[k, :5]))                                                                   # noqa: E731
+    np.testing.assert_allclose(u[list(E.OWN)].to_numpy(), np.tile(c.own[m], (25, 1)), rtol=1e-12)
+    for k in range(m):
+        np.testing.assert_allclose(u.loc[(step(k), step(m)), list(E.LEAVE) + list(E.STAY)].to_numpy(float), np.r_[c.leave[k, m], c.stay[m, k]], rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(u.loc[(step(m), step(k)), list(E.LEAVE)].to_numpy(float), c.leave[m, k], rtol=1e-12, atol=1e-12)

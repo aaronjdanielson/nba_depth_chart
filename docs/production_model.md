@@ -475,6 +475,230 @@ Log loss: the mean of −log P of the set that came in. The counted graph: the f
 | 12 | `played_long` | plays when available | long share of available games in which the player played (own) | -0.310 | `-0.31025707696278615` |
 | 13 | `minutes_short_48` | recent minutes | short average of minutes a game, divided by 48 (own) | +3.732 | `+3.7322161654712755` |
 
+## Who comes in at any change: the every-change law
+
+| | |
+|---|---|
+| version | `2026-12-26_starter_copy` |
+| in service since | 2026-12-29 15:09 UTC |
+| decided | who comes in at any change in regulation, beside the entry law: on 2024-25 log loss 1.3151 over 47,444 changes, 0.0136 below 2026-12-25_together (90% interval 0.0120 to 0.0151); in the rotation model's in-game step, from 1 February 2025, the next five's log loss 0.0504 below its best match (0.0457 to 0.0553), and over 517 complete games player minutes error 0.93 lower (0.62 to 1.25), clearly worse only on the count of changes and a starter's first exit (timing); builds add its scores by block to history_replacements, history_own and entries, entries_unlisted and change.json; the user's decision of 28 December 2026 |
+| weights | `artifacts/change/2026-12-26_starter_copy/change.json`, sha256 `f609f782d704944f3e2badf8e5a1c54a722934c8a2c089138906b7c356495af1` |
+| fitted | 2026-12-26 23:16 UTC, code `33325ac27d02` on commit `d574e24` with uncommitted changes, with the walk of the chart `2026-12-22_last_game` |
+
+At every change in regulation, the set Out leaves the five on court $C$ and as many come in from the bench $B$: every available player off the court, starters who have left included, less those disqualified. Every set $I$ of $|\text{Out}|$ players of $B$ comes in with probability
+
+```math
+\begin{aligned}
+P(\text{In} = I \mid \text{Out}, C, B, \text{the game so far}) &= \frac{\exp S(I)}{\sum_{I' \subseteq B,\ |I'| = |\text{Out}|} \exp S(I')} \\
+S(I) &= \sum_{j \in I} s_j + \sum_{j < j' \in I} q_{jj'}^\top \Bigl(v + \sum_{r \in R} v_r\Bigr) \\
+s_j &= x_j^\top \Bigl(w + \sum_{r \in R} w_r + \text{started}_j\, u\Bigr)
+\end{aligned}
+```
+
+In this section $x_j$ is bench player $j$'s 28 inputs (not the chart's $x_{ik}$): the entry law's 13, counted before the game, 8 of the game so far, 3 of his fouls and 4 of the score. $R$ is the set of regimes the change is of, read from what is known at the change: `first` (a starter leaves the court for the first time, not at the start of a period), `ps` (the start of a period), `bench` (only players who did not start leave) and `both` (starters and players who did not start leave together). $w$ and $v$ are shared; each regime has its copies $w_r$ and $v_r$; $u$ is a copy for a bench player who started the game. $q_{jj'}$ is the stay inputs between two who come in together (lift, conflict, two bigs, two guards). Definitions: the specification, "Who comes in during a game", and `change.py`.
+
+The 188 weights are learned once, by penalised maximum likelihood over every set that could have come in (ridge λ = 0.001 on the shared weights and 1e-05 on the copies), with `scipy.optimize.minimize`, L-BFGS-B, from zero with the exact gradient, from the 267,372 changes of 2018-19 to 2023-24; it converged in 920 steps. `scripts/fit_change.py` fits and stores a version. The nightly tables give its scores by block of weights (`leave_score_<b>`, `stay_score_<b>`, `own_score_<b>`, `together_score_<b>`), for every played game as they stood before it (`history_replacements`, `history_own`) and for each team's next game (`entries`): at a change a reader sums the blocks that hold, and counts the inputs of the game itself.
+
+Log loss: the mean of −log P of the set that came in. Set right: the most likely set is the one that came in.
+
+| scored on | changes | log loss | set right |
+|---|---:|---:|---:|
+| 2023-24, fitted to 2018-19 to 2022-23 | 46,052 | 1.2908 | 57.2% |
+| 2024-25, fitted to 2018-19 to 2023-24 | 47,444 | 1.3151 | 55.8% |
+
+### Learned parameters (188)
+
+| | name in change.json | weight | exact |
+|---:|---|---:|---|
+| 1 | `fill` | +0.327 | `+0.32673110432040636` |
+| 2 | `near` | +1.016 | `+1.01647633369183` |
+| 3 | `apart` | +0.617 | `+0.6169350301758891` |
+| 4 | `plays_less` | +0.004 | `+0.00418083596134146` |
+| 5 | `edge` | +0.729 | `+0.7286852697614585` |
+| 6 | `lift` | +0.345 | `+0.34541476318174935` |
+| 7 | `conflict` | -0.453 | `-0.4533724721212572` |
+| 8 | `bigs` | -0.546 | `-0.5462518819323696` |
+| 9 | `guards` | +0.075 | `+0.07491375073930086` |
+| 10 | `minutes_long_48` | +0.762 | `+0.7615653037272649` |
+| 11 | `start_long_logit` | +0.028 | `+0.028362942838155117` |
+| 12 | `played_long` | -0.205 | `-0.2051873077558888` |
+| 13 | `minutes_short_48` | +1.292 | `+1.2915489248814285` |
+| 14 | `started` | -0.010 | `-0.009553458152897775` |
+| 15 | `played` | +0.825 | `+0.824765459538226` |
+| 16 | `log_rest` | +0.869 | `+0.8688663215072587` |
+| 17 | `budget_left` | -0.927 | `-0.9273564903140907` |
+| 18 | `swap_back` | +0.438 | `+0.4376450758070085` |
+| 19 | `late_starter` | -0.001 | `-0.0008566982138811032` |
+| 20 | `ps_started` | -0.002 | `-0.002272713322537064` |
+| 21 | `ps_played` | +0.004 | `+0.0037862091513955402` |
+| 22 | `fouls6` | +0.063 | `+0.06256064189638559` |
+| 23 | `foul_trouble` | -0.751 | `-0.7508584381746526` |
+| 24 | `five_fouls` | +0.250 | `+0.2502280412230643` |
+| 25 | `gap_started` | +0.011 | `+0.010936084679884644` |
+| 26 | `gap_late_started` | -0.027 | `-0.027387976570728306` |
+| 27 | `gap_late_minutes` | -1.880 | `-1.8799515514945697` |
+| 28 | `close_q4_started` | +0.006 | `+0.005751886423647172` |
+| 29 | `first:fill` | +0.065 | `+0.0654374573959214` |
+| 30 | `first:near` | +0.045 | `+0.04484787851531064` |
+| 31 | `first:apart` | -1.110 | `-1.1103654069209348` |
+| 32 | `first:plays_less` | +0.138 | `+0.13789505267173077` |
+| 33 | `first:edge` | +5.296 | `+5.295958569670572` |
+| 34 | `first:lift` | -0.045 | `-0.04496000514689721` |
+| 35 | `first:conflict` | -0.030 | `-0.030074289268452202` |
+| 36 | `first:bigs` | +0.046 | `+0.046313896161320055` |
+| 37 | `first:guards` | -0.066 | `-0.0662576727545545` |
+| 38 | `first:minutes_long_48` | -0.078 | `-0.0777255648141084` |
+| 39 | `first:start_long_logit` | +0.020 | `+0.01994101398884043` |
+| 40 | `first:played_long` | -0.997 | `-0.9967279629125559` |
+| 41 | `first:minutes_short_48` | +0.513 | `+0.5134172856117529` |
+| 42 | `first:started` | -1.572 | `-1.5721026050192337` |
+| 43 | `first:played` | -6.232 | `-6.23158986239995` |
+| 44 | `first:log_rest` | +8.514 | `+8.514004326721828` |
+| 45 | `first:budget_left` | +4.589 | `+4.589378914144936` |
+| 46 | `first:swap_back` | +0.157 | `+0.1568231571069694` |
+| 47 | `first:late_starter` | +2.150 | `+2.1500629924938686` |
+| 48 | `first:ps_started` | +0.000 | `+0.0` |
+| 49 | `first:ps_played` | +0.000 | `+0.0` |
+| 50 | `first:fouls6` | -0.613 | `-0.6130965619540472` |
+| 51 | `first:foul_trouble` | -0.349 | `-0.3492707892727023` |
+| 52 | `first:five_fouls` | +0.000 | `+0.0` |
+| 53 | `first:gap_started` | -0.938 | `-0.9384082891474624` |
+| 54 | `first:gap_late_started` | +1.357 | `+1.3565614101946026` |
+| 55 | `first:gap_late_minutes` | +2.146 | `+2.1455814976845127` |
+| 56 | `first:close_q4_started` | +0.044 | `+0.04441235141330522` |
+| 57 | `ps:fill` | -0.309 | `-0.30870669856905325` |
+| 58 | `ps:near` | -0.552 | `-0.5515947717656511` |
+| 59 | `ps:apart` | -0.549 | `-0.5489534623738971` |
+| 60 | `ps:plays_less` | +0.177 | `+0.1774451110122769` |
+| 61 | `ps:edge` | +3.270 | `+3.2699165396064442` |
+| 62 | `ps:lift` | +0.297 | `+0.29673534419259023` |
+| 63 | `ps:conflict` | -0.012 | `-0.012330258491215895` |
+| 64 | `ps:bigs` | +0.067 | `+0.06721885271200766` |
+| 65 | `ps:guards` | -0.083 | `-0.08347767805338926` |
+| 66 | `ps:minutes_long_48` | -0.750 | `-0.7498831790479038` |
+| 67 | `ps:start_long_logit` | -0.030 | `-0.029972597209018945` |
+| 68 | `ps:played_long` | +1.210 | `+1.2099080830667046` |
+| 69 | `ps:minutes_short_48` | -1.439 | `-1.439295811120794` |
+| 70 | `ps:started` | -0.387 | `-0.3869383475281605` |
+| 71 | `ps:played` | +0.537 | `+0.5369255144383388` |
+| 72 | `ps:log_rest` | -2.220 | `-2.2200916246800615` |
+| 73 | `ps:budget_left` | +3.302 | `+3.3017204291360738` |
+| 74 | `ps:swap_back` | +0.151 | `+0.15081967938160465` |
+| 75 | `ps:late_starter` | +7.397 | `+7.397327991350442` |
+| 76 | `ps:ps_started` | -0.387 | `-0.3869383475281605` |
+| 77 | `ps:ps_played` | +0.537 | `+0.5369255144383388` |
+| 78 | `ps:fouls6` | +0.203 | `+0.20302852457413825` |
+| 79 | `ps:foul_trouble` | +0.071 | `+0.07082739071537529` |
+| 80 | `ps:five_fouls` | -1.306 | `-1.3062384792850874` |
+| 81 | `ps:gap_started` | +0.946 | `+0.9462656921437747` |
+| 82 | `ps:gap_late_started` | -2.662 | `-2.6618039360047456` |
+| 83 | `ps:gap_late_minutes` | +0.625 | `+0.6253967210334984` |
+| 84 | `ps:close_q4_started` | -3.291 | `-3.2911291012592208` |
+| 85 | `bench:fill` | +0.054 | `+0.05426611838230993` |
+| 86 | `bench:near` | -0.625 | `-0.6252791588875685` |
+| 87 | `bench:apart` | -0.416 | `-0.41605415809874763` |
+| 88 | `bench:plays_less` | +0.233 | `+0.23263005825677247` |
+| 89 | `bench:edge` | +0.060 | `+0.0596231592214639` |
+| 90 | `bench:lift` | +0.068 | `+0.0680511771408766` |
+| 91 | `bench:conflict` | +0.054 | `+0.0538024177933101` |
+| 92 | `bench:bigs` | -0.022 | `-0.022181406509562313` |
+| 93 | `bench:guards` | -0.033 | `-0.032861787786075465` |
+| 94 | `bench:minutes_long_48` | +1.719 | `+1.7192683644723405` |
+| 95 | `bench:start_long_logit` | -0.127 | `-0.12655336757670074` |
+| 96 | `bench:played_long` | +0.803 | `+0.8026947208798769` |
+| 97 | `bench:minutes_short_48` | +3.017 | `+3.0174726933278246` |
+| 98 | `bench:started` | +0.404 | `+0.40441424169191453` |
+| 99 | `bench:played` | -2.074 | `-2.073695120735645` |
+| 100 | `bench:log_rest` | +0.762 | `+0.7619468459570531` |
+| 101 | `bench:budget_left` | -2.841 | `-2.841313786402698` |
+| 102 | `bench:swap_back` | +0.037 | `+0.03679570628650187` |
+| 103 | `bench:late_starter` | +0.454 | `+0.45446309623202175` |
+| 104 | `bench:ps_started` | +0.000 | `+0.0` |
+| 105 | `bench:ps_played` | +0.000 | `+0.0` |
+| 106 | `bench:fouls6` | -0.064 | `-0.06425201580068379` |
+| 107 | `bench:foul_trouble` | -0.481 | `-0.48086586332834763` |
+| 108 | `bench:five_fouls` | +0.888 | `+0.8876451436168227` |
+| 109 | `bench:gap_started` | +0.201 | `+0.20116239437795821` |
+| 110 | `bench:gap_late_started` | -0.450 | `-0.4500417334315083` |
+| 111 | `bench:gap_late_minutes` | -1.904 | `-1.9039328239178337` |
+| 112 | `bench:close_q4_started` | -1.369 | `-1.368858910035462` |
+| 113 | `both:fill` | -0.220 | `-0.2196593757077297` |
+| 114 | `both:near` | -0.551 | `-0.5513092456949824` |
+| 115 | `both:apart` | +0.065 | `+0.06487992785929551` |
+| 116 | `both:plays_less` | +0.079 | `+0.07882108370387814` |
+| 117 | `both:edge` | +0.138 | `+0.13826824378826208` |
+| 118 | `both:lift` | -0.005 | `-0.004794808005030239` |
+| 119 | `both:conflict` | -0.222 | `-0.22195620566312227` |
+| 120 | `both:bigs` | -0.080 | `-0.07974867097617433` |
+| 121 | `both:guards` | +0.043 | `+0.04290036995379097` |
+| 122 | `both:minutes_long_48` | +1.485 | `+1.4845522084728786` |
+| 123 | `both:start_long_logit` | -0.049 | `-0.0486226244080943` |
+| 124 | `both:played_long` | +0.643 | `+0.6425276628937139` |
+| 125 | `both:minutes_short_48` | +0.934 | `+0.9340877434775977` |
+| 126 | `both:started` | +0.202 | `+0.2021655914884708` |
+| 127 | `both:played` | -0.414 | `-0.4139892660507725` |
+| 128 | `both:log_rest` | -0.342 | `-0.34217312970438996` |
+| 129 | `both:budget_left` | -0.643 | `-0.6427459168945056` |
+| 130 | `both:swap_back` | -0.057 | `-0.05710442318757499` |
+| 131 | `both:late_starter` | +0.195 | `+0.19534884072261555` |
+| 132 | `both:ps_started` | +0.000 | `+0.0` |
+| 133 | `both:ps_played` | +0.000 | `+0.0` |
+| 134 | `both:fouls6` | -0.223 | `-0.22329950103651988` |
+| 135 | `both:foul_trouble` | -0.276 | `-0.2762472609378974` |
+| 136 | `both:five_fouls` | +0.346 | `+0.3458690082893116` |
+| 137 | `both:gap_started` | +0.279 | `+0.279224774385443` |
+| 138 | `both:gap_late_started` | -0.089 | `-0.08860071908224836` |
+| 139 | `both:gap_late_minutes` | -2.602 | `-2.602331423074961` |
+| 140 | `both:close_q4_started` | -0.665 | `-0.6650746747636807` |
+| 141 | `together:lift` | +0.608 | `+0.6075218438497975` |
+| 142 | `together:conflict` | -0.201 | `-0.20149368946929558` |
+| 143 | `together:bigs` | -0.323 | `-0.3234159622819369` |
+| 144 | `together:guards` | -0.287 | `-0.28717008813967215` |
+| 145 | `first:together:lift` | -0.728 | `-0.728341344602117` |
+| 146 | `first:together:conflict` | -0.881 | `-0.8811818636761749` |
+| 147 | `first:together:bigs` | -0.684 | `-0.684474317430618` |
+| 148 | `first:together:guards` | -0.026 | `-0.026316487152071757` |
+| 149 | `ps:together:lift` | -0.391 | `-0.39121219441909116` |
+| 150 | `ps:together:conflict` | -0.499 | `-0.49941713817248257` |
+| 151 | `ps:together:bigs` | -0.304 | `-0.3038992070246304` |
+| 152 | `ps:together:guards` | +0.201 | `+0.20105379395609874` |
+| 153 | `bench:together:lift` | -0.238 | `-0.23831097379751676` |
+| 154 | `bench:together:conflict` | -0.667 | `-0.6669107689042412` |
+| 155 | `bench:together:bigs` | +0.183 | `+0.18314538886823767` |
+| 156 | `bench:together:guards` | +0.007 | `+0.007375889121333186` |
+| 157 | `both:together:lift` | -0.019 | `-0.01942607089772123` |
+| 158 | `both:together:conflict` | -0.205 | `-0.20500594750330559` |
+| 159 | `both:together:bigs` | -0.234 | `-0.23350205633886947` |
+| 160 | `both:together:guards` | +0.241 | `+0.24066423945732507` |
+| 161 | `starter:fill` | +0.118 | `+0.11843517704248382` |
+| 162 | `starter:near` | +0.340 | `+0.33979099179545774` |
+| 163 | `starter:apart` | -0.057 | `-0.05665279831941005` |
+| 164 | `starter:plays_less` | -0.064 | `-0.06352856957368885` |
+| 165 | `starter:edge` | +1.091 | `+1.0908997575859274` |
+| 166 | `starter:lift` | -0.105 | `-0.10509572968278194` |
+| 167 | `starter:conflict` | +0.075 | `+0.07544569105531115` |
+| 168 | `starter:bigs` | +0.062 | `+0.06210785654417269` |
+| 169 | `starter:guards` | -0.070 | `-0.07044335445301327` |
+| 170 | `starter:minutes_long_48` | +0.432 | `+0.43211203136535126` |
+| 171 | `starter:start_long_logit` | +0.074 | `+0.07449069803115059` |
+| 172 | `starter:played_long` | -2.215 | `-2.21480076059687` |
+| 173 | `starter:minutes_short_48` | +1.604 | `+1.603883046132136` |
+| 174 | `starter:started` | -0.786 | `-0.7864744610300305` |
+| 175 | `starter:played` | -0.786 | `-0.7864744610300305` |
+| 176 | `starter:log_rest` | +3.815 | `+3.8152060841339894` |
+| 177 | `starter:budget_left` | -2.296 | `-2.295728543720442` |
+| 178 | `starter:swap_back` | +0.213 | `+0.21318737040681418` |
+| 179 | `starter:late_starter` | -0.663 | `-0.6630527988813044` |
+| 180 | `starter:ps_started` | -0.387 | `-0.3869383475281605` |
+| 181 | `starter:ps_played` | -0.387 | `-0.3869383475281605` |
+| 182 | `starter:fouls6` | +0.331 | `+0.33074917101102325` |
+| 183 | `starter:foul_trouble` | -1.219 | `-1.2186879066549958` |
+| 184 | `starter:five_fouls` | +1.672 | `+1.672113460509163` |
+| 185 | `starter:gap_started` | +0.852 | `+0.8520391130406145` |
+| 186 | `starter:gap_late_started` | -2.300 | `-2.3003174250605167` |
+| 187 | `starter:gap_late_minutes` | +1.713 | `+1.7129679971750438` |
+| 188 | `starter:close_q4_started` | +0.895 | `+0.8949867596401643` |
+
 ## Glossary
 
 Basketball terms for the inputs, and the code names the weights are stored under. For a pair, j is the player who might come in (or start), i one who goes out (or is missing), c a teammate who stays on the floor.

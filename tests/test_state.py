@@ -66,3 +66,33 @@ def test_the_state_is_over_the_games_list():
         t = cur[(cur.game_id == r.game_id) & (cur.team_id == r.team_id)]
         assert t.person_id.tolist() == r.members.tolist() and (t.last_game_id != r.game_id).all()
     t = cur[cur.person_id == 305]; assert len(t) and not t.available_last_game.iloc[0]   # new to the list: not available for the last game
+
+
+def test_the_every_change_scores_of_the_state():
+    """The state's entries: for the game's available players, the game's own in-game tables exactly; on a morning whose list is the
+    last game's, what the update would have published; a player new to the list (305) has his rows; the unlisted table of a date is
+    the walk's of the games before it."""
+    from nba_depth_chart import change as K, entry as E
+    from nba_depth_chart.replacement import CONSTANTS
+    from nba_depth_chart.tables import change_columns, entries_table, in_game_tables, state_entries, unlisted_table
+    pairs, _ = pairs_and_rows(); rng = np.random.default_rng(5); c = some_chart(rng)
+    law, entry = K.Change(rng.normal(size=len(K.NAMES)), dict(CONSTANTS)), E.Entry(rng.normal(size=len(E.NAMES)), dict(CONSTANTS))
+    ent = state_entries(entry, c, pairs, law); check({"state_history_entries": ent}); pc, oc = change_columns()
+    assert 305 in set(ent.in_person_id) and "p_enter" not in ent and not set(E.NAMES[:-4]) & set(ent.columns)
+    rep, own = in_game_tables(entry, [r for _, r in pairs], law); keys = ["game_id", "team_id", "out_person_id", "in_person_id"]
+    m = ent.merge(rep, on=keys, suffixes=("", "_g")); assert len(m) == len(rep)
+    for k in pc:
+        np.testing.assert_allclose(m[k], m[k + "_g"], rtol=0, atol=1e-12, err_msg=k)
+    o = ent.merge(own.rename(columns={"person_id": "in_person_id"}), on=["game_id", "team_id", "in_person_id"], suffixes=("", "_g"))
+    for k in oc:
+        np.testing.assert_allclose(o[k], o[k + "_g"], rtol=0, atol=1e-12, err_msg=k)
+    games = traded(season(np.random.default_rng(0))); day = sorted({g.date for g in games})[3]; ids = {g.game_id for g in games if g.date == day}
+    h = History(listings((1, 2, 3))); rows = list(walk([g for g in traded(season(np.random.default_rng(0))) if g.date < day], h))
+    e2 = entries_table(entry, c, next_rows(h, rows), law); mine = ent[ent.game_id.isin(ids)]
+    x = mine.merge(e2, on=["team_id", "out_person_id", "in_person_id"], suffixes=("", "_m")); assert len(x) == len(mine) == len(e2)
+    for k in [k for k in mine.columns if k + "_m" in x and pd.api.types.is_numeric_dtype(mine[k])]:
+        np.testing.assert_allclose(x[k].astype(float), x[k + "_m"].astype(float), rtol=0, atol=1e-12, err_msg=k)
+    u = unlisted_table(entry, law, h); h2 = History(listings((1, 2, 3)))
+    for s, r in state_walk(traded(season(np.random.default_rng(0))), h2, {2025}):
+        if r.date == day:
+            pd.testing.assert_frame_equal(unlisted_table(entry, law, h2), u, check_exact=True); break

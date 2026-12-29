@@ -52,7 +52,7 @@
 \fancyhf{}
 \fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
 \fancyhead[R]{\small\sffamily\color{muted}Model specification}
-\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 28 December 2026}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 29 December 2026}
 \fancyfoot[R]{\small\sffamily\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -65,12 +65,12 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Specification of \code{nba_depth_chart} \enspace | \enspace 28 December 2026\\
+{\small Specification of \code{nba_depth_chart} \enspace | \enspace 29 December 2026\\
 In service since 28 December 2026: \code{2026-12-28_pair_net} \enspace | \enspace before it: \code{2026-12-22_last_game}, and \code{2026-12-20_depth_edge}\\
 Beside them: \code{2026-12-20_recent_play}; with who could play corrected, \code{2026-12-21_depth_edge_availability}\\
 and \code{2026-12-21_recent_play_availability}\\
 Beside the chart in service since 23 December 2026: the entry law \code{2026-12-23_entry}\\
-Fitted, not in service: the every-change law \code{2026-12-26_starter_copy}; before it, \code{2026-12-25_together}}
+and since 29 December 2026 the every-change law \code{2026-12-26_starter_copy}; before it, \code{2026-12-25_together}}
 
 \begin{keypoint}
 Before each game the model does three things for each team.
@@ -875,7 +875,8 @@ stays is less likely. A second big is less likely to come in while bigs stay on 
 \subsection{Every change: a law fitted beside it}
 \label{sec:change}
 The entry law covers a starter's first exit. The every-change law (\code{change.py}) covers every change in regulation: re-entries, bench for bench, and the
-start of a period. It is fitted and stored but not in service, and nothing a build writes comes from it. The latest version, \code{2026-12-26_starter_copy}, gives a
+start of a period. The latest version is in service since 29 December 2026, beside the entry law: builds carry its scores by block (Section~\ref{sec:use}),
+which the rotation model's in-game step reads. The latest version, \code{2026-12-26_starter_copy}, gives a
 bench player who started the game a copy of the player weights of his own; \code{2026-12-25_together} added terms for two players who come in together,
 \code{2026-12-25_margin} the score to \code{2026-12-24_every_change}. This section describes the latest. Its plan and every form tried are in \code{docs/single_entry_law_plan.md}.
 
@@ -889,8 +890,8 @@ with probability
  s_j&=x_j^\top\Bigl(w+\sum_{r\in R_t}w_r+\mathrm{st}_j\,u\Bigr),
 \end{aligned}
 \end{equation}
-where $H_t$ is the game so far and $x_j$ holds 28 inputs: the entry law's thirteen, counted before the game exactly as in Equation~\ref{eq:entry}, eight of the
-game so far, three of fouls and four of the score. $q_{jj'}$ holds four inputs of two bench players who come in together, summed over the pairs of the set; with
+where $H_t$ is the game so far and, in this section, $x_j$ holds 28 inputs (not the priority inputs of $\theta_j$): the entry law's thirteen, counted before the game exactly as in Equation~\ref{eq:entry}, eight of the
+game so far, three of fouls and four of the score. $q_{jj'}$ (not the places taken of Section~\ref{sec:graph}) holds four inputs of two bench players who come in together, summed over the pairs of the set; with
 one coming in there is none. The weights $w$ and $v$ are shared. Each regime $r$ has its own copies $w_r$ and $v_r$, added when the change is of it; the regimes $R_t$ are read
 from what is known at the change, never from who comes in. $u$ is a copy of the 28 player weights for a bench player who started the game ($\mathrm{st}_j=1$),
 the same at every change: a starter comes back on his own clock, the bench by role.
@@ -1193,6 +1194,15 @@ when $i$ leaves the most likely starting five alone (\code{p_enter}). \\
 \code{leave_score} and \code{stay_score} of $s_j$ for $j$ coming in when $i$ leaves and when $i$ stays, and \code{fill}, \code{plays_more}, \code{apart}, the
 edge from $i$ to $j$ (\code{depth_edge_directed}) and the counts \code{fills} and \code{openings}, the last six in single precision. \\
 \code{history_own.parquet} & game, team, available player & Only with an entry law in service. Before the game: the third part of $s_j$ (\code{own_score}). \\
+\multicolumn{3}{@{}l}{\textit{With the every-change law in service (Section~\ref{sec:change-tables}) as well:}}\\
+\code{history_}\allowbreak\code{replacements.parquet} & as above & \code{leave_score_}$b$ and \code{stay_score_}$b$ for each block $b$ of its weights
+(\code{shared}, \code{first}, \code{ps}, \code{bench}, \code{both}, \code{starter}), and \code{together_score_}$p$ for each block $p$ of its pair weights (the same but
+\code{starter}). \\
+\code{history_own.parquet} & as above & \code{own_score_}$b$ for each block, and the player's \code{minutes_short} (minutes a game) and \code{minutes_long_48}. \\
+\code{entries.parquet} & as above & The same 23 scores and \code{minutes_short} of \code{in}, before the team's next game. \\
+\code{entries_}\allowbreak\code{unlisted.parquet} & ordered pair of position steps & The same for a pair with no history together, such as a player not on his team's
+list (\code{out_step}, \code{in_step}, 0 for a guard to 4 for a center); the own columns are those of a player with no record, the league's running means. \\
+\code{change.json} & & Its weights and numbers. \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1211,6 +1221,14 @@ reader's formula agrees with this one.
 $c\in C\setminus O$, plus \code{own_score}. The stored \code{p_enter} is this law for one starter of the most likely five leaving. For a game already
 played, \code{history_replacements.parquet} and \code{history_own.parquet} hold the same three parts as they stood before it, for any five on court and any
 players leaving it: a reader who replays who came in during the game sums them the same way.
+
+\textbf{The every-change law, by block.}\label{sec:change-tables} Its $s_j$ in Equation~\eqref{eq:change} has a part from the entry law's thirteen inputs, counted before the game, and a part from the
+fifteen of the game itself, which a reader counts at each change. The first part is in the tables by block of weights: $w$ (\code{shared}), each regime's copy
+$w_r$ (\code{first}, \code{ps}, \code{bench}, \code{both}) and the starters' copy $u$ (\code{starter}), each alone. At a change of the regimes $R_t$, it is the sum over
+the blocks that hold (\code{shared}, those of $R_t$, and \code{starter} when $j$ started the game) of \code{leave_score_}$b$ over who left, \code{stay_score_}$b$ over who
+stayed on court and \code{own_score_}$b$. A set adds, for each pair in it, \code{together_score_}$p$ summed over \code{shared} and the blocks of $R_t$: the term
+$q_{jj'}^\top(v+\sum_{r\in R_t}v_r)$. \code{minutes_short} and \code{minutes_long_48} are the values two inputs of the game need (\code{budget_left},
+\code{gap_late_minutes}). A test sums the blocks and gets the law back to $10^{-12}$; on 200 changes of 2024--25 the rotation model's reader gave its chances to $10^{-7}$.
 
 \textbf{The files follow the chart.} A build carries the inputs of the chart it was written with. With a chart fitted before an input existed, the build is the one that
 chart wrote then: the chart of 19 December has no \code{history_pairs.parquet}, no column \code{starts_like_context}, and no \code{depth_edge}, \code{conflict} or \code{lift};

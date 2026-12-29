@@ -16,6 +16,11 @@ model's simulated games.
 | 5 | the whole five's roles (log-determinant) | Gartrell, Paquet and Koenigstein 2019 | not kept: −0.0021 on 2023-24, interval just across zero |
 | 6 | standing that drifts; copying recent fives | Glickman 1993; Benson, Kumar and Tomkins 2018 | not kept: no gain on 2023-24 |
 | 7 | a learned energy for who starts (a pair network beside the chart's inputs) | energy-based models; neural set functions | kept: N2, −0.0128 on 2023-24 and −0.0247 on 2024-25; stored as `2026-12-28_pair_net` (`net.py`), in service since 28 December 2026 |
+| 8 | a neural every-change law, its player encoder shared with the chart's (multi-task) | multi-task learning; energy-based set choice | under way: rule written 29 December 2026 (below) |
+| 9 | gradient-boosted trees as the pair energy: a check of whether the gain is the interactions or the network | functional gradient boosting of a conditional logit | planned, a check |
+| 10 | several fits of `pair_net` from different seeds, averaged | deep ensembles (Lakshminarayanan, Pritzel and Blundell 2017) | planned |
+| 11 | self-attention over the available players before the pair network | Set Transformer (Lee et al. 2019) | planned; needs automatic differentiation (PyTorch) |
+| 12 | a sequence encoder over the team's recent games | transformers or GRUs over event sequences | planned; needs automatic differentiation |
 
 ## 1a. The pairs version with the score version's weights when one player comes in (26 December 2026)
 
@@ -369,3 +374,64 @@ are not scored by either. The user put the chart in service on 28 December 2026.
 output weights to about 1e-8, the largest linear weight fell from 4.5 to 0.13, and the linear part of a player's score (`priority`)
 varies a quarter as much within a team-game (sd 0.63 against 2.65). The pair network sees each player through $x_i + x_j$ (scaled) in four pairs
 of every five, so it carries his own record as well as the pair's.
+
+## 8. A neural every-change law, sharing the chart's encoder (29 December 2026)
+
+The every-change law in service (`2026-12-26_starter_copy`) scores a bench player $j$ at a change linearly: $s_j = x_j^\top(w + \sum_r w_r + \text{started}_j\,u)$, with $x_j$
+his 28 inputs of the law (before the game, the game so far, fouls, the score) and $r$ the change's regimes (first exit, start of a period, bench only, both). A set $I$
+that comes in scores $\sum_{j \in I} s_j$ plus the terms of pairs who come in together. Idea 7 found that the chart gained from a pair network; this idea asks the same
+of the every-change law, and whether the chart's encoder helps it (`experiments/neural_change.py`).
+
+Notation. $\rho$ is the change's four regimes as 0/1. $\tilde x_j$ is $x_j$ standardized on the fit's bench players. $r_j$ is the chart's 42 player inputs (28
+priority, 8 vacancy, the position step as five 0/1 entries, scaled height; `chart.net_inputs`), $\tilde r_j$ the same standardized on the fit's bench players.
+$c^H_{ij}$ is the chart's pair history (4 entries; `replacement.pair_inputs`). $O$ is the set of players who left the court at the change. $h_{ij} =
+\tanh\big(W^{(2)}[\hat r_i + \hat r_j;\ \hat r_i \odot \hat r_j;\ c^H_{ij}] + b^{(2)}\big)$ is the chart's own pair encoder (its 8 hidden units), with $\hat r$ scaled
+as the chart scales it; its weights are frozen.
+
+**Forms**, each the law in service with, added to $s_j$:
+
+- S, the chart's encoder between $j$ and each leaver: $+\sum_{i \in O} h_{ij}^\top(g + \sum_r g_r)$, 40 linear weights and no network fitted;
+- C1, a player network on the law's own inputs: $+\,a^\top\tanh(W[\tilde x_j;\ \rho] + b)$, 16 hidden units;
+- C2, C1 with the chart's player inputs: $+\,a^\top\tanh(W[\tilde x_j;\ \rho;\ \tilde r_j] + b)$, 16 hidden units;
+- C2S, C2 and S;
+- C3, C2 and a network of its own between $j$ and each leaver: $+\sum_{i \in O} c^\top\tanh\big(P[\tilde r_i + \tilde r_j;\ \tilde r_i \odot \tilde r_j;\ c^H_{ij};\ \rho] + e\big)$, 8 hidden units.
+
+Exact penalised likelihood over every set that could have come in, by L-BFGS-B as `change.fit`, the gradient from PyTorch (float64, on the CPU). Each fit starts
+from the linear law fitted to the same seasons (C0, refitted here), the networks' output weights and $g$ at zero, their other weights drawn with seed 0
+(normal, sd one over the square root of the fan-in), and stops at 1,500 steps. The linear weights keep the law's ridge; the networks' weights carry
+$\tfrac{\lambda}{2}\lVert\theta\rVert^2$.
+
+**Rule, written down before scoring.**
+
+1. Checks first: the torch law with the stored weights of the law in service must give `change.score`'s loss on every change of 2024-25 to 1e-9, and C0
+   fitted to 2018-19 to 2022-23 must give 2023-24 within 0.0005 of the stored reference (1.2908, `1b`'s B1).
+2. $\lambda \in \{10^{-2}, 10^{-3}, 10^{-4}\}$ is chosen once, on C2: the one with the lower 2022-23 log loss when fitted to 2018-19 to 2021-22. Every network form
+   uses it (one inner step instead of four, for time).
+3. Each form is fitted to 2018-19 to 2022-23 and scored on 2023-24 against C0 fitted to the same seasons. A form passes if the 90% interval of its difference
+   (games resampled, 2,000 times) is below zero. The chosen form is the first of S, C1, C2, C2S, C3 that passes and is within 0.001 of the best that passes.
+4. Only the chosen form is fitted to 2018-19 to 2023-24 and scored once on 2024-25, against the law in service (1.3151), and kept if its interval there is below zero too.
+
+Reported, not gated: by how many came in, who left, who came in and period. Nothing goes in service from this log: a kept form goes to the user, then to the
+rotation model and the game engine, as idea 7 did.
+
+**What is not tried here.** Fitting the chart and the law together, one encoder trained on both (multi-task in full), would change the chart in service; it
+is worth trying only if S or C2S, which borrow the chart's encoder as it is, gain.
+
+## Next (planned 28 December 2026)
+
+On 28 December 2026 the user approved ideas 8 to 12 of the table, to be tried under the same rule as the others: the form chosen
+on 2023-24 (fitted to 2018-19 to 2022-23) under a rule written before scoring, confirmed once on 2024-25, then scored by the
+rotation model and the game engine before any promotion. The order: 8 (approved earlier as the second half of "both, chart
+first"), then the check 9, then 10, 11 and 12.
+
+Where the loss is (the chart in service, 2024-25): a starter of the last game missing 1.94, the five changed with everyone there
+1.77, the five unchanged 0.15. What failed before points the way: linear context terms (idea 3), the player network alone and a
+network over the whole five (idea 7) gained nothing measurable; the pair network did.
+
+**Catalogued for after 8 to 12** (the user, 28 December 2026), each blocked for a stated reason:
+
+- **Text from injury reports or news.** The hub has pregame lineups only from 19 December 2026 (`lineups_pregame`, live only),
+  so there is no history to fit on. Revisit when a season of them has been collected.
+- **Coach-specific terms.** The hub has no usable data on past coaches. Revisit if it gains a coach for every past team-game.
+- **Per-player embeddings.** They would break the rule that no player has a weight of his own, and a new player would start
+  cold. Revisit only as embeddings computed from a player's record (amortized), not free weights.

@@ -185,6 +185,50 @@ def _entry(service: dict, artifacts: Path, numbers: dict) -> list[str]:
     return out
 
 
+def _change(service: dict, artifacts: Path) -> list[str]:
+    """The section on the every-change law in service; none before one is promoted."""
+    from nba_depth_chart import change as K, entry as E
+    if "change" not in service:
+        return []
+    law = service["change"]; here = artifacts / "change" / law["version"]; d = json.loads((here / "change.json").read_text())
+    p = json.loads((here / "provenance.json").read_text()); s = p.get("settings", {}); code = p.get("code", {})
+    ridge = s.get("ridge", K.RIDGE)
+    out = ["## Who comes in at any change: the every-change law", "", "| | |", "|---|---|", f"| version | `{law['version']}` |",
+           f"| in service since | {_when(law['promoted_at'])} |", f"| decided | {law.get('reason', '')} |",
+           f"| weights | `artifacts/change/{law['version']}/change.json`, sha256 `{p.get('outputs', {}).get('change.json', '?')}` |",
+           f"| fitted | {_when(p['created_at'])}, code `{code.get('tree_sha256', '?')[:12]}` on commit `{(code.get('commit') or '?')[:7]}`"
+           f"{' with uncommitted changes' if code.get('dirty') else ''}, with the walk of the chart `{s.get('chart', '?')}` |", "",
+           "At every change in regulation, the set Out leaves the five on court $C$ and as many come in from the bench $B$: every available player "
+           "off the court, starters who have left included, less those disqualified. Every set $I$ of $|\\text{Out}|$ players of $B$ comes in with probability", "",
+           "```math", r"\begin{aligned}",
+           r"P(\text{In} = I \mid \text{Out}, C, B, \text{the game so far}) &= \frac{\exp S(I)}{\sum_{I' \subseteq B,\ |I'| = |\text{Out}|} \exp S(I')} \\",
+           r"S(I) &= \sum_{j \in I} s_j + \sum_{j < j' \in I} q_{jj'}^\top \Bigl(v + \sum_{r \in R} v_r\Bigr) \\",
+           r"s_j &= x_j^\top \Bigl(w + \sum_{r \in R} w_r + \text{started}_j\, u\Bigr)",
+           r"\end{aligned}", "```", "",
+           f"In this section $x_j$ is bench player $j$'s {len(K.BASE)} inputs (not the chart's $x_{{ik}}$): the entry law's {len(E.NAMES)}, counted before the game, {len(K.GAME)} of the game so far, "
+           f"{len(K.FOUL)} of his fouls and {len(K.MARGIN)} of the score. $R$ is the set of regimes the change is of, read from what is known at the change: "
+           "`first` (a starter leaves the court for the first time, not at the start of a period), `ps` (the start of a period), `bench` (only players "
+           "who did not start leave) and `both` (starters and players who did not start leave together). $w$ and $v$ are shared; each regime has its "
+           "copies $w_r$ and $v_r$; $u$ is a copy for a bench player who started the game. $q_{jj'}$ is the stay inputs between two who come in "
+           "together (lift, conflict, two bigs, two guards). Definitions: the specification, \"Who comes in during a game\", and `change.py`.", "",
+           f"The {len(K.NAMES)} weights are learned once, by penalised maximum likelihood over every set that could have come in (ridge λ = "
+           f"{ridge[0]} on the shared weights and {ridge[1]} on the copies), with `scipy.optimize.minimize`, L-BFGS-B, from zero with the exact gradient, "
+           f"from the {s.get('n_events', 0):,} changes of {s.get('fitted_to', '?')}; it {'converged' if s.get('converged') else 'did not report convergence'} "
+           f"in {s.get('steps', '?')} steps. `scripts/fit_change.py` fits and stores a version. The nightly tables give its scores by block of weights "
+           "(`leave_score_<b>`, `stay_score_<b>`, `own_score_<b>`, `together_score_<b>`), for every played game as they stood before it "
+           "(`history_replacements`, `history_own`) and for each team's next game (`entries`): at a change a reader sums the blocks that hold, and "
+           "counts the inputs of the game itself.", ""]
+    sc = p.get("scores", {})
+    rows = [(k, v) for k, v in sc.items() if "log_loss" in v]
+    if rows:
+        out += ["Log loss: the mean of −log P of the set that came in. Set right: the most likely set is the one that came in.", "",
+                "| scored on | changes | log loss | set right |", "|---|---:|---:|---:|"]
+        out += [f"| {k} | {v['n_events']:,} | {v['log_loss']:.4f} | {100 * v['set_right']:.1f}% |" for k, v in rows] + [""]
+    out += [f"### Learned parameters ({len(d['weights'])})", "", "| | name in change.json | weight | exact |", "|---:|---|---:|---|"]
+    out += [f"| {k + 1} | `{n}` | {v:+.3f} | `{exact(v)}` |" for k, (n, v) in enumerate(d["weights"].items())] + [""]
+    return out
+
+
 def _availability(d: dict) -> str:
     """Who counted as available in the chart's openings and tables."""
     out = d.get("constants", {}).get("dnp_reason_out", False)
@@ -424,7 +468,7 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
         out += ["## Scores", "", "Log loss: the mean of −log P of the five that started. Five right: the most likely five is the one that started. Starters right: "
                 "starters of the most likely five who started.", "", "| openings | number | log loss | five right | starters right |", "|---|---:|---:|---:|---:|"]
         out += [f"| {k} | {v['n']:,} | {v['log_loss']:.4f} | {100 * v['five_right']:.1f}% | {v['starters_right']:.3f} |" for k, v in scores.items()] + [""]
-    out += _entry(service, artifacts, numbers) if live else []
+    out += (_entry(service, artifacts, numbers) + _change(service, artifacts)) if live else []
     out += glossary()
     out += ["## Inputs read", "", "The hub's tables and files as `scripts/fit.py` read them, to fit and to score.", "", "| table or file | rows |", "|---|---:|"]
     out += [f"| `{x['name']}` | {x['rows']:,} |" if x.get("rows") is not None else f"| `{x['name']}` | |" for x in p.get("inputs", [])] + [""]
