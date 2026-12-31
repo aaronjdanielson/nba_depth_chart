@@ -32,23 +32,32 @@ def _sql(query: str, params=()) -> pd.DataFrame:
         return pd.read_sql(query, con, params=list(params))
 
 
-_GAMES = "GAME_ID like '002%' and GAME_DATE >= ? and GAME_DATE < ?"
+POSTSEASON = ("004", "005")                     # the first digits of playoff and play-in game ids (never preseason 001, nor the NBA Cup final 006)
 
 
-def games(before: str) -> pd.DataFrame:
-    """Regular-season games played before a date: game_id, game_date, home_team_id, away_team_id, home_pts, away_pts (nan if not
-    known), season (end year)."""
+def _games(postseason=()) -> tuple[str, list]:
+    """(the condition on games, its parameters before the two dates): regular-season games, and the play-in and playoff games of
+    the seasons ``postseason`` names (end years)."""
+    yy = [f"{int(s) - 2001:02d}" for s in postseason]
+    more = f" or (substr(GAME_ID, 1, 3) in ({', '.join(repr(p) for p in POSTSEASON)}) and substr(GAME_ID, 4, 2) in ({', '.join('?' * len(yy))}))" if yy else ""
+    return f"(GAME_ID like '002%'{more}) and GAME_DATE >= ? and GAME_DATE < ?", yy
+
+
+def games(before: str, postseason=()) -> pd.DataFrame:
+    """Regular-season games played before a date, and the play-in and playoff games of the seasons ``postseason`` names (end years):
+    game_id, game_date, home_team_id, away_team_id, home_pts, away_pts (nan if not known), season (end year)."""
+    w, yy = _games(postseason)
     g = _sql(f"select GAME_ID game_id, GAME_DATE game_date, HOME_TEAM_ID home_team_id, AWAY_TEAM_ID away_team_id, HOME_PTS home_pts, AWAY_PTS away_pts "
-             f"from games where {_GAMES}", (f"{FIRST_SEASON - 1}-09-01", before))
+             f"from games where {w}", (*yy, f"{FIRST_SEASON - 1}-09-01", before))
     g["season"] = g.game_id.map(season_of); g["game_date"] = pd.to_datetime(g.game_date)
     g[["home_pts", "away_pts"]] = g[["home_pts", "away_pts"]].apply(pd.to_numeric, errors="coerce").astype(float)
     return g.sort_values(["game_date", "game_id"]).reset_index(drop=True)
 
 
-def roster_rows(before: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+def roster_rows(before: str, postseason=()) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(box score rows, official inactive rows) of the games ``games`` returns. The box score's numbers are those of
     ``games.GAME_SCORE``, minutes and plus-minus."""
-    span = (f"{FIRST_SEASON - 1}-09-01", before); which = f"GAME_ID in (select GAME_ID from games where {_GAMES})"
+    w, yy = _games(postseason); span = (*yy, f"{FIRST_SEASON - 1}-09-01", before); which = f"GAME_ID in (select GAME_ID from games where {w})"
     return (_sql(f"select GAME_ID, TEAM_ID, PERSON_ID, POSITION, COMMENT, MIN, PTS, FGM, FGA, FTM, FTA, OREB, DREB, AST, STL, BLK, PF, TOV, PLUS_MINUS "
                  f"from box_players where {which}", span),
             _sql(f"select GAME_ID, TEAM_ID, PERSON_ID from game_inactives where {which}", span))
@@ -67,19 +76,21 @@ def stints_path(season: int) -> Path:
 ACTIONS = DB_DIR.parent / "data" / "nba" / "pbp" / "00"          # the hub's PlayByPlayV3 actions, one file a season (end year)
 
 
-def actions(season: int, types: tuple[str, ...] = ("Foul", "Ejection")) -> pd.DataFrame:
-    """The PlayByPlayV3 actions of one season's regular-season games in regulation, of the types named: GAME_ID, actionNumber,
-    period, clock (ISO, as ``PT10M43.00S``), teamId, personId, playerName, actionType, subType, description."""
+def actions(season: int, types: tuple[str, ...] = ("Foul", "Ejection"), postseason: bool = False) -> pd.DataFrame:
+    """The PlayByPlayV3 actions of one season's regular-season games in regulation (with ``postseason``, its play-in and playoff
+    games too), of the types named: GAME_ID, actionNumber, period, clock (ISO, as ``PT10M43.00S``), teamId, personId, playerName,
+    actionType, subType, description."""
     d = pd.read_parquet(ACTIONS / f"{season}.parquet", columns=["GAME_ID", "actionNumber", "period", "clock", "teamId", "personId", "playerName", "actionType",
                                                                  "subType", "description"], filters=[("actionType", "in", list(types))])
-    return d[d.GAME_ID.str.startswith("002") & (d.period <= 4)].reset_index(drop=True)
+    return d[d.GAME_ID.str.startswith(("002", *POSTSEASON) if postseason else "002") & (d.period <= 4)].reset_index(drop=True)
 
 
-def scores(season: int) -> pd.DataFrame:
-    """Every PlayByPlayV3 action of one season's regular-season games in regulation, for the score: GAME_ID, actionNumber, period,
-    clock, teamId, location ("h" for the home team's actions, "v" for the visitors'), scoreHome, scoreAway (set on scoring actions)."""
+def scores(season: int, postseason: bool = False) -> pd.DataFrame:
+    """Every PlayByPlayV3 action of one season's regular-season games in regulation (with ``postseason``, its play-in and playoff
+    games too), for the score: GAME_ID, actionNumber, period, clock, teamId, location ("h" for the home team's actions, "v" for the
+    visitors'), scoreHome, scoreAway (set on scoring actions)."""
     d = pd.read_parquet(ACTIONS / f"{season}.parquet", columns=["GAME_ID", "actionNumber", "period", "clock", "teamId", "location", "scoreHome", "scoreAway"])
-    return d[d.GAME_ID.str.startswith("002") & (d.period <= 4)].reset_index(drop=True)
+    return d[d.GAME_ID.str.startswith(("002", *POSTSEASON) if postseason else "002") & (d.period <= 4)].reset_index(drop=True)
 
 
 def listings() -> tuple[pd.DataFrame, pd.DataFrame]:

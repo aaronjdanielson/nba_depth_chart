@@ -5,6 +5,7 @@ than the one that played (the rotation model's replays from the injury report).
     python scripts/state_history.py                     # 2024-25
     python scripts/state_history.py --seasons 2019 2025 # 2018-19 to 2024-25
     python scripts/state_history.py --chart <version> --out <folder>   # a stored chart not in service, for a trial, outside the handoff
+    python scripts/state_history.py --postseason --against 2024-25_f61888820831    # 2024-25 with its play-in and playoff games
 
 Writes one version directory, <first season>_<last season>_<hash of inputs, weights, code and seasons> (one season: <season>_<hash>),
 under the hub's handoff folder, beside this spoke's nightly versions (``hub.OUT``'s sibling ``nba_depth_chart_state``):
@@ -25,7 +26,13 @@ date of each season the state equals what the nightly update would have publishe
 only: every column for a team whose list is its last game's, the inputs of the players on both lists for one whose list changed
 (no result of the game or a later one is in its state); with the every-change law, (3) the scores of the state's pairs and players
 available for the game equal those of the game's own ``history_replacements`` and ``history_own``, and check 2 covers the entries
-and the unlisted table too. Exits 1 on failure."""
+and the unlisted table too. Exits 1 on failure.
+
+With --postseason the walk goes on through the seasons' play-in and playoff games (game ids 005 and 004, after the regular season), so
+the state before each of them holds the earlier ones and nothing later; the version is <season>_postseason_<hash>. Check 2 is also run
+on a date of the postseason, and (4) the regular-season rows of every table must equal those of the stored version --against (the same
+seasons without the postseason). Its provenance reports the chart's log loss over the starting fives, and the every-change law's over the
+changes, of the play-in and playoff games against the regular season's: both were fitted on regular-season games only."""
 import argparse
 import hashlib
 import json
@@ -43,7 +50,7 @@ from nba_depth_chart.build import Inputs, change_in_service, entry_in_service, i
 from nba_depth_chart.chart import Chart  # noqa: E402
 from nba_depth_chart.games import Listings, rosters  # noqa: E402
 from nba_depth_chart.history import History, load_games  # noqa: E402
-from nba_depth_chart.tables import (change_columns, check, current_tables, entries_table, history_table, in_game_tables, next_rows, state_cut,  # noqa: E402
+from nba_depth_chart.tables import (KEYS, change_columns, check, current_tables, entries_table, history_table, in_game_tables, next_rows, state_cut,  # noqa: E402
                                     state_entries, state_tables, state_walk, unlisted_table)
 
 OUT = hub.OUT.parent / "nba_depth_chart_state"
@@ -63,11 +70,11 @@ def _numbers(a: pd.DataFrame, b: pd.DataFrame, keys: list[str]) -> tuple[float, 
     return max(d, default=0.0), len(b), len(m)
 
 
-def no_leak(chart, cur: pd.DataFrame, rep: pd.DataFrame, games: pd.DataFrame, day: pd.Timestamp, laws=None, ent=None, unl=None) -> float:
+def no_leak(chart, cur: pd.DataFrame, rep: pd.DataFrame, games: pd.DataFrame, day: pd.Timestamp, laws=None, ent=None, unl=None, postseason=()) -> float:
     """Check 2 on one date: the state before its games against ``current_tables`` of a walk of the games before it. Every column,
     for a team whose list is its last game's; the inputs of the players on both lists, for one whose list changed. With ``laws``
     (entry, change), the same for the entries, and the unlisted table of the date against that of the walk."""
-    rows, h = Inputs.read(f"{day:%Y-%m-%d}").walk(chart.dnp_reason_out, chart.constants); nxt = next_rows(h, rows); c2, r2 = current_tables(chart, nxt)
+    rows, h = Inputs.read(f"{day:%Y-%m-%d}", postseason).walk(chart.dnp_reason_out, chart.constants); nxt = next_rows(h, rows); c2, r2 = current_tables(chart, nxt)
     ids = set(games.game_id[games.game_date == day].astype(str)); c, r = cur[cur.game_id.astype(str).isin(ids)], rep[rep.game_id.astype(str).isin(ids)]
     worst, same, changed = 0.0, [], []
     for team, mine in c.groupby("team_id"):
@@ -101,22 +108,62 @@ def check_three(laws, ent: pd.DataFrame, rows: list) -> float:
     return worst
 
 
-def build(seasons: list[int], version_of: str | None = None, out: Path = OUT) -> str:
-    """``version_of``: a stored chart (default the one in service); one not in service is written only outside the handoff (``out``)."""
+def _post(game_ids) -> np.ndarray:
+    return np.array([str(g)[:3] in hub.POSTSEASON for g in game_ids], dtype=bool)
+
+
+def same_as(tables: dict, against: Path) -> float:
+    """Check 4: the regular-season rows of every table against those of a stored version without the postseason: the same keys,
+    and the largest difference over the numeric columns (inf if a table or a row is missing)."""
+    worst, first = 0.0, None
+    if "history" in tables:
+        h = tables["history"]; first = h.game_date[_post(h.game_id)].min()
+    for n, d in tables.items():
+        f = against / f"{n}.parquet"
+        if not f.exists():
+            return float("inf")
+        b = pd.read_parquet(f); mine = d[d.game_date < first] if n == "state_history_unlisted" else d[~_post(d.game_id)]
+        diff, rows, found = _numbers(mine, b, KEYS[n]); worst = max(worst, diff if rows == found == len(mine) == len(b) else float("inf"))
+    return worst
+
+
+def postseason_scores(chart, every, rows: list, inputs) -> dict:
+    """The chart's log loss over the starting fives of the play-in and playoff team-games and of the regular season of the same
+    seasons, and the every-change law's over their changes (the walk's, as ``Inputs.changes``)."""
+    from nba_depth_chart import chart as C, change as K
+    ops = C.openings(rows, chart.constants); s = C.score(chart, ops); p = _post([o.key[0] for o in ops]); out = {}
+    for name, m in (("regular season", ~p), ("play-in and playoffs", p)):
+        out[f"chart, {name}"] = dict(team_games=int(m.sum()), log_loss=round(float(s["loss"][m].mean()), 4), five_right=round(float(s["exact"][m].mean()), 4))
+    if every is not None:
+        seasons = {r.season for r in rows}; ev = [e for e in inputs.changes(chart.dnp_reason_out, chart.constants) if e.season in seasons]
+        sc = K.score(every[1], ev); q = _post([e.game_id for e in ev]); w = np.array([e.who_left for e in ev])
+        for name, m in (("regular season", ~q), ("play-in and playoffs", q)):
+            out[f"every-change law, {name}"] = dict(changes=int(m.sum()), log_loss=round(float(sc["loss"][m].mean()), 4), set_right=round(float(sc["right"][m].mean()), 4),
+                                                    by_who_left={k: round(float(sc["loss"][m & (w == k)].mean()), 4) for k in sorted(set(w[m]))})
+    return out
+
+
+def build(seasons: list[int], version_of: str | None = None, out: Path = OUT, postseason: bool = False, against: Path | None = None) -> str:
+    """``version_of``: a stored chart (default the one in service); one not in service is written only outside the handoff (``out``).
+    ``postseason``: through the seasons' play-in and playoff games, checked against the stored version ``against`` (a folder)."""
+    if postseason and against is None:
+        raise ValueError("the postseason's state is checked against a stored version of the same seasons without it (--against)")
     name, chart = in_service()
     if version_of is not None and version_of != name:
         if Path(out).resolve().is_relative_to(hub.OUT.parent.resolve()):
             raise ValueError(f"{version_of} is not in service: its state goes to a folder of its own (--out), not the hub's handoff")
         name, chart = version_of, Chart.load(version_dir(version_of) / "chart.json")
-    inputs = Inputs.read(date.today().isoformat()); seen = inputs.described(); law, every = entry_in_service(), change_in_service()
+    post = tuple(seasons) if postseason else (); inputs = Inputs.read(date.today().isoformat(), post); seen = inputs.described()
+    law, every = entry_in_service(), change_in_service()
     laws = None if every is None or law is None else (law[1], every[1]); files = {"chart.json": version_dir(name) / "chart.json"}
     if laws is not None:
         if version_of is not None and version_of != in_service()[0]:
             raise ValueError("the every-change law's state is written only with the chart in service")
         files |= {"entry.json": version_dir(law[0], "entry") / "entry.json", "change.json": version_dir(every[0], "change") / "change.json"}
     seen += [dict(name=n, sha256=provenance.file_sha256(f)) for n, f in files.items()]
-    key = hashlib.sha256(json.dumps([seen, provenance.code()["tree_sha256"], seasons], sort_keys=True).encode()).hexdigest()[:12]
-    version = f"{label(seasons[0])}_{label(seasons[-1])}_{key}" if len(seasons) > 1 else f"{label(seasons[0])}_{key}"; to = Path(out) / version
+    key = hashlib.sha256(json.dumps([seen, provenance.code()["tree_sha256"], seasons] + (["postseason"] if postseason else []), sort_keys=True).encode()).hexdigest()[:12]
+    version = (f"{label(seasons[0])}_{label(seasons[-1])}" if len(seasons) > 1 else label(seasons[0])) + ("_postseason" if postseason else "") + f"_{key}"
+    to = Path(out) / version
     if (to / provenance.FILE).exists():
         print(f"{version} exists"); return version
     h = History(Listings(inputs.seasons, inputs.directory), chart.constants)
@@ -146,11 +193,23 @@ def build(seasons: list[int], version_of: str | None = None, out: Path = OUT) ->
         raise RuntimeError("check 1 failed: the state before a game does not give its history rows")
     g = inputs.games[inputs.games.season.isin(seasons)]; two = {}
     for s in seasons:
-        d = g[g.season == s].game_date.sort_values()
+        d = g[(g.season == s) & ~_post(g.game_id)].game_date.sort_values()
         two[label(s)] = no_leak(chart, tables["state_history_current"], tables["state_history_replacements"], g, d.iloc[len(d) // 2], laws,
                                 tables.get("state_history_entries"), tables.get("state_history_unlisted"))
         if not two[label(s)] <= NO_LEAK:
             raise RuntimeError(f"check 2 failed in {label(s)}: the state is not what the nightly update would have published that morning")
+        d = g[(g.season == s) & _post(g.game_id)].game_date.sort_values()
+        if postseason and len(d):
+            k = f"{label(s)} postseason"; two[k] = no_leak(chart, tables["state_history_current"], tables["state_history_replacements"], g, d.iloc[len(d) // 2], laws,
+                                                           tables.get("state_history_entries"), tables.get("state_history_unlisted"), post)
+            if not two[k] <= NO_LEAK:
+                raise RuntimeError(f"check 2 failed in {k}: the state is not what the nightly update would have published that morning")
+    four, more = None, {}
+    if postseason:
+        four = same_as(tables, Path(against)); print(f"check 4: the regular-season rows against {Path(against).name}, largest difference {four:.2e}", flush=True)
+        if not four <= NO_LEAK:
+            raise RuntimeError("check 4 failed: the regular-season rows are not those of the stored version")
+        more = postseason_scores(chart, every, rows, inputs); print(json.dumps(more), flush=True)
     check(tables)
     tmp = Path(out) / f".{version}.partial"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
     for n, d in tables.items():
@@ -159,10 +218,13 @@ def build(seasons: list[int], version_of: str | None = None, out: Path = OUT) ->
         shutil.copy2(f, tmp / n)
     settings = dict(chart=name, **({} if laws is None else dict(entry=law[0], change=every[0])), seasons=[label(s) for s in seasons], rows={n: len(d) for n, d in tables.items()},
                     without_state="a team's first game of a season", list="the game's own list (known before it)",
-                    available="those of the team's last game (available_last_game), as in current")
+                    available="those of the team's last game (available_last_game), as in current",
+                    **(dict(postseason="the play-in (005) and playoff (004) games after the regular season, each state holding the earlier ones", against=Path(against).name)
+                       if postseason else {}))
     provenance.write(tmp, spoke="nba_depth_chart", output="nba_depth_chart_state", version=version, inputs=seen, settings=settings,
                      scores={"check 1, largest difference": one, **{f"check 2 {k}, largest difference": v for k, v in two.items()},
-                             **({} if three is None else {"check 3, largest difference": three})})
+                             **({} if three is None else {"check 3, largest difference": three}), **({} if four is None else {"check 4, largest difference": four}),
+                             **more})
     tmp.rename(to); print(f"wrote {to}")
     return version
 
@@ -171,10 +233,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0]); ap.add_argument("--seasons", type=int, nargs="+", default=[2025],
                                                                                     help="the season's second year: one, or the first and last")
     ap.add_argument("--chart", help="a stored chart version (default the one in service)"); ap.add_argument("--out", type=Path, default=OUT, help="the folder to write in")
+    ap.add_argument("--postseason", action="store_true", help="through the seasons' play-in and playoff games")
+    ap.add_argument("--against", help="with --postseason: the stored version (a folder name under --out, or a path) of the same seasons without them")
     a = ap.parse_args(); s = a.seasons if len(a.seasons) == 1 else list(range(a.seasons[0], a.seasons[-1] + 1))
     if max(s) >= 2026:
         print("the state of 2025-26 or later is not built: those seasons are not scored", file=sys.stderr); return 1
-    build(s, a.chart, a.out); return 0
+    against = None if a.against is None else (Path(a.against) if Path(a.against).is_dir() else a.out / a.against)
+    build(s, a.chart, a.out, a.postseason, against); return 0
 
 
 if __name__ == "__main__":

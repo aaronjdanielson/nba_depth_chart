@@ -37,7 +37,7 @@ import numpy as np
 import pandas as pd
 
 from nba_depth_chart import entry as E
-from nba_depth_chart.chart import Chart, five_context, priority_inputs, projected_build
+from nba_depth_chart.chart import Chart, five_context, projected_build
 from nba_depth_chart.games import HEIGHT_IN, POSITIONS
 from nba_depth_chart.history import FEATURES, PAIR_STATS, History, Row, walk
 from nba_depth_chart.replacement import CONSTANTS, PAIR_HISTORY, VACANCY, _apart_edge, pair_inputs, pair_rates, rates, vacancy_inputs
@@ -51,12 +51,17 @@ KEYS = {"history": ["game_id", "team_id", "person_id"], "current": ["team_id", "
 IN_GAME = ["fill", "plays_more", "apart", "depth_edge_directed", "fills", "openings"]       # float32 in history_replacements
 
 
-def change_columns() -> tuple[list[str], list[str]]:
+def change_columns(change=None) -> tuple[list[str], list[str]]:
     """The every-change law's columns: (those of a pair of players, in history_replacements and entries; those of a player, in
-    history_own), in order."""
+    history_own), in order. A law with networks (``change_net``) adds, in history_replacements and history_own, the entry law's
+    inputs themselves (``RAW``), which the networks read; entries and entries_unlisted carry them already."""
     from nba_depth_chart.change import BLOCKS, PAIR_BLOCKS
-    return ([n for b in BLOCKS for n in (f"leave_score_{b}", f"stay_score_{b}")] + [f"together_score_{b}" for b in PAIR_BLOCKS],
-            [f"own_score_{b}" for b in BLOCKS] + ["minutes_short", "minutes_long_48"])
+    net = change is not None and change.net is not None
+    return ([n for b in BLOCKS for n in (f"leave_score_{b}", f"stay_score_{b}")] + [f"together_score_{b}" for b in PAIR_BLOCKS] + (RAW[0] if net else []),
+            [f"own_score_{b}" for b in BLOCKS] + ["minutes_short", "minutes_long_48"] + (RAW[1] if net else []))
+
+
+RAW = ([f"x_{n}" for n in E.LEAVE + E.STAY], [f"x_{n}" for n in E.OWN])   # the entry law's inputs in history_replacements (leave of out to in, stay), history_own
 
 
 def _change_scores(change, leave: np.ndarray | None, stay: np.ndarray | None, own: np.ndarray | None) -> dict:
@@ -92,7 +97,7 @@ def start_probabilities(chart: Chart, r: Row, available: np.ndarray, opponent_bu
 def _player_columns(chart: Chart, r: Row) -> dict:
     p = r.roles[:, :5].argmax(1)
     return {**{f: r.feats[:, k] for k, f in enumerate(chart.features)}, "position": [POSITIONS[k] for k in p], "height_in": r.roles[:, 5] * HEIGHT_IN[1] + HEIGHT_IN[0],
-            "priority": priority_inputs(r.feats)[:, :len(chart.priority)] @ chart.priority}
+            "priority": chart.priority_scores(r.feats)}
 
 
 def history_table(chart: Chart, rows: list[Row]) -> pd.DataFrame:
@@ -191,7 +196,8 @@ STATE_ENTRIES = ["team_id", "out_person_id", "in_person_id", "last_game_id", "la
 def state_entries(entry: E.Entry, chart: Chart, pairs: list[tuple[Row, Row]], change) -> pd.DataFrame:
     """state_history_entries of (state, row) pairs of ``state_walk``: ``entries_table`` of each state, keyed by the game it precedes
     (game_id, game_date), with the columns ``STATE_ENTRIES`` and the every-change law's (no entry law inputs, no p_enter)."""
-    cols = STATE_ENTRIES + change_columns()[0] + [c for c in change_columns()[1] if c != "minutes_long_48"]; out = []
+    pc, oc = change_columns(); cols = STATE_ENTRIES + pc + [c for c in oc if c != "minutes_long_48"]
+    cols += [n for n in E.NAMES if n not in cols] if change.net is not None else []; out = []
     for s, r in pairs:
         out.append(entries_table(entry, chart, [s], change)[cols].assign(game_id=r.game_id, game_date=r.date))
     return pd.concat(out, ignore_index=True)
@@ -287,12 +293,17 @@ def in_game_tables(entry: E.Entry, rows: list[Row], change=None) -> tuple[pd.Dat
     own_score; a set I adds together_score over its pairs, summed over shared and the change's regimes. The rest of s_j is counted in
     the game (``change.py``).
 
+    With a law with networks (``change_net``), also the entry law's inputs themselves, which the networks read: x_fill .. x_edge
+    (``entry.LEAVE``, of in when out leaves) and x_lift .. x_guards (``entry.STAY``, the same both ways) in history_replacements,
+    x_minutes_long_48 .. x_minutes_short_48 (``entry.OWN``) in history_own.
+
     With the five on court C and the players Out leaving it, s_in = sum over Out of leave_score(out, in) + sum over C - Out of
     stay_score(c, in) + own_score(in), and P(In = I) = exp(sum over I of s) / the same summed over every set of |Out| players of the
     bench, as in ``entries_table``. The first six columns are float32, the scores float64. Counted with the entry law's numbers,
     which must be the chart's, on the rows of the chart's walk."""
     w, L, S, const = entry.weights, len(E.LEAVE), len(E.LEAVE) + len(E.STAY), entry.constants; fills, openings = PAIR_STATS.index("fills"), PAIR_STATS.index("openings")
-    pair_cols, own_cols = change_columns() if change is not None else ([], [])
+    pair_cols, own_cols = change_columns(change) if change is not None else ([], [])
+    net = change is not None and change.net is not None
     rep: dict[str, list] = {k: [] for k in ["game_id", "team_id", "out_person_id", "in_person_id", "season", *IN_GAME, "leave_score", "stay_score", *pair_cols]}
     own: dict[str, list] = {k: [] for k in ["game_id", "team_id", "person_id", "season", "own_score", *own_cols]}
     for r in rows:
@@ -308,6 +319,8 @@ def in_game_tables(entry: E.Entry, rows: list[Row], change=None) -> tuple[pd.Dat
                 own[k].append(v)
             own["minutes_short"].append(r.feats[a, FEATURES.index("minutes_short")])
             own["minutes_long_48"].append(r.feats[a, FEATURES.index("minutes_long")] / 48)
+            for q, n in enumerate(RAW[1] if net else []):
+                own[n].append(c.own[a, q])
         if len(a) < 2:
             continue
         i, j = (x.ravel() for x in np.meshgrid(a, a, indexing="ij")); k = i != j; i, j = i[k], j[k]; n = len(i)
@@ -320,6 +333,8 @@ def in_game_tables(entry: E.Entry, rows: list[Row], change=None) -> tuple[pd.Dat
         if change is not None:
             for k, v in _change_scores(change, c.leave[i, j], c.stay[j, i], None).items():
                 rep[k].append(v)
+            for q, n in enumerate(RAW[0] if net else []):
+                rep[n].append(c.leave[i, j, q] if q < len(E.LEAVE) else c.stay[j, i, q - len(E.LEAVE)])
     frame = lambda d: pd.DataFrame({k: np.concatenate(v) if v else [] for k, v in d.items()})                               # noqa: E731
     types = {"team_id": "int64", "season": "int64"}
     return (frame(rep).astype({**types, "out_person_id": "int64", "in_person_id": "int64", **dict.fromkeys(IN_GAME, "float32"), "leave_score": "float64", "stay_score": "float64",

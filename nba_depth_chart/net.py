@@ -12,7 +12,8 @@ player's score (``Chart.scores``), the pair network's to each five's energy (``C
 Fitted by exact penalised maximum likelihood over every five, as ``chart.fit``, from a fitted chart: the linear weights start at
 the chart's, the networks' output weights at zero and their other weights are drawn with seed 0 (normal, sd 1 / sqrt(fan-in)). The
 linear weights carry the chart's ridge, the networks' weights ``PENALTY``; the solver stops at ``STEPS`` steps, the form chosen
-and confirmed (it had not converged there)."""
+and confirmed (it had not converged there). An ensemble (``chart.Chart.members``, idea 10) holds several such fits whose
+networks were drawn with seeds 0, 1, ..."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -169,26 +170,28 @@ def objective(theta, data: _Data, sh: dict, penalty: float, ridge: float) -> tup
     return tot, np.concatenate(out)
 
 
-def start(sh: dict, chart) -> np.ndarray:
-    """theta at the start: the chart's linear weights, the networks' drawn with seed 0, their output weights zero."""
-    rng = np.random.default_rng(0); t = {n: rng.normal(0, 1 / np.sqrt(s[0]), s) if n in ("W", "P") else np.zeros(s) for n, s in sh.items()}
+def start(sh: dict, chart, seed: int = 0) -> np.ndarray:
+    """theta at the start: the chart's linear weights, the networks' drawn with ``seed`` (0 for the chart's own network), their output
+    weights zero."""
+    rng = np.random.default_rng(seed); t = {n: rng.normal(0, 1 / np.sqrt(s[0]), s) if n in ("W", "P") else np.zeros(s) for n, s in sh.items()}
     t["wl"][:] = np.r_[chart.priority, chart.vacancy, chart.opponent]; t["wc"][:] = np.r_[chart.pair, chart.five]
     return np.concatenate([t[n].ravel() for n in sh])
 
 
-def fit(ops: list, chart, penalty: float = PENALTY, steps: int = STEPS, ridge: float | None = None):
-    """The chart with its linear weights refitted and the networks beside them, from ``chart`` (fitted to ``ops`` with every input)."""
+def fit(ops: list, chart, penalty: float = PENALTY, steps: int = STEPS, ridge: float | None = None, seed: int = 0):
+    """The chart with its linear weights refitted and the networks beside them, from ``chart`` (fitted to ``ops`` with every input);
+    the networks' weights drawn with ``seed`` (a member of an ensemble, ``chart.Chart.members``, has its own)."""
     from scipy.optimize import minimize
 
     from nba_depth_chart import chart as C
     if (len(chart.priority), len(chart.vacancy), len(chart.pair), len(chart.five)) != (len(C.PRIORITY), len(VACANCY), len(C.PAIR), len(C.FIVE)):
         raise ValueError("the network is fitted beside a chart with every input")
     ridge = C.RIDGE if ridge is None else ridge; data = _Data(ops, chart.opponent_mean); sh = _shapes(data.d, data.k, data.p)
-    res = minimize(objective, start(sh, chart), args=(data, sh, penalty, ridge), jac=True, method=C.SOLVER, options=dict(C.SOLVER_OPTIONS, maxiter=int(steps)))
+    res = minimize(objective, start(sh, chart, seed), args=(data, sh, penalty, ridge), jac=True, method=C.SOLVER, options=dict(C.SOLVER_OPTIONS, maxiter=int(steps)))
     t = _unpack(res.x, sh); np_, nv = len(C.PRIORITY), len(VACANCY); nq = len(C.PAIR)
     report = dict(n_openings=len(ops), mean_loss=float(res.fun), converged=bool(res.success), steps=int(res.nit), maxiter=int(steps), message=str(res.message),
-                  penalty=penalty, start=dict(chart.report))
-    net = Net(data.mu, data.sd, t["W"].copy(), t["b"].copy(), t["a"].copy(), t["P"].copy(), t["e"].copy(), t["c"].copy(), dict(penalty=penalty, steps=int(res.nit)))
+                  penalty=penalty, start=dict(chart.report), **({"seed": seed} if seed else {}))
+    net = Net(data.mu, data.sd, t["W"].copy(), t["b"].copy(), t["a"].copy(), t["P"].copy(), t["e"].copy(), t["c"].copy(), dict(penalty=penalty, steps=int(res.nit), **({"seed": seed} if seed else {})))
     wl, wc = t["wl"], t["wc"]
     return C.Chart(wl[:np_].copy(), wl[np_:np_ + nv].copy(), wl[np_ + nv:].copy(), wc[:nq].copy(), chart.opponent_mean, report, chart.dnp_reason_out, wc[nq:].copy(),
                    dict(chart.constants), net)

@@ -62,7 +62,11 @@ Fitted by exact penalised maximum likelihood over every set that could have come
 shared weights (of players and of pairs) and ``RIDGE[1]`` on the copies (the regimes' and the starters'). The bench (disqualified players counted) is at most ``entry.MAX_BENCH``; a change in
 which a disqualified player came in is left out. New inputs go at the end of ``BASE``; ``Change.load`` gives a version fitted before
 some of them (its names a leading part of ``BASE``, each with its copies) zero weight on those it lacks, and a version fitted before the
-pair inputs or before the starter copy zero weight on them, which changes none of its chances; it refuses any other names."""
+pair inputs or before the starter copy zero weight on them, which changes none of its chances; it refuses any other names.
+
+A law may carry networks beside this linear score (``change_net``, saved under ``net`` in change.json): they add to s_j a player network
+of his inputs, the regimes and his inputs of the chart's network, and a network of him with each player who left. Its events and
+``scores`` then need the chart inputs (``game_events(..., net=True)``, ``Event.net_inputs``)."""
 from __future__ import annotations
 
 import json
@@ -180,6 +184,14 @@ class Event:
     starters_left: int; starters_in: int; k: int
     margin: int = 0                             # the team's score less the other's (``margin``)
     pairs: np.ndarray | None = None             # (n, n, len(TOGETHER)) float32: the pair inputs among the bench, zero on the diagonal
+    r: np.ndarray | None = None                 # with net=True (``change_net``): (n, len(net.names())) the bench's chart inputs (``Chart.net_inputs``)
+    r_out: np.ndarray | None = None             # (k, ...) those of who left
+    history_out: np.ndarray | None = None       # (n, k, len(PAIR_HISTORY)) the chart's pair history of each bench player with each who left
+    left: np.ndarray | None = None              # (k,) player ids of who left, in the order of r_out
+
+    def net_inputs(self):
+        """(r, r_out, history_out), for ``Change.scores``; None without them."""
+        return None if self.r is None else (self.r, self.r_out, self.history_out)
 
     def x(self) -> np.ndarray:
         """(n, len(BASE) * (2 + len(REGIMES))): the inputs, a copy for each regime, zero where the change is not of it, then a copy
@@ -194,10 +206,10 @@ class Event:
                 "starters, a first exit" if self.regimes[0] else "starters, later")
 
 
-def game_events(row, game, const: dict, fouls_: dict, ejected: dict, scores: dict, left_out: Counter | None = None) -> list[Event]:
+def game_events(row, game, const: dict, fouls_: dict, ejected: dict, scores: dict, left_out: Counter | None = None, net: bool = False) -> list[Event]:
     """The changes of a played game: ``row`` is what was known before it (``history.Row``), ``game`` its rotation (``history.Game``),
     ``fouls_``, ``ejected`` as ``fouls`` gives them, ``scores`` as ``margins`` does. ``left_out``: counts the changes not made events,
-    by reason."""
+    by reason. ``net``: also the chart inputs the networks of ``change_net`` read (with the game's available players)."""
     if not game.complete or game.packed is None or int(game.started.sum()) != 5:
         return []
     left_out = Counter() if left_out is None else left_out
@@ -206,7 +218,7 @@ def game_events(row, game, const: dict, fouls_: dict, ejected: dict, scores: dic
     last_out = np.full(m, -1); last_in = np.where(X[0], 0, -1); gone = np.zeros(m, bool); budget = row.feats[:, _MS] * 60.0
     F = [fouls_.get((row.game_id, row.team_id, p), np.zeros(0, int)) for p in ids]
     ej = np.array([ejected.get((row.game_id, row.team_id, p), T_REG + 1) for p in ids])
-    c, out = None, []
+    c, out, rn = None, [], None
     for t in np.flatnonzero((X[1:] != X[:-1]).any(1)) + 1:
         before, after = X[t - 1], X[t]; left = before & ~after; came = ~before & after; ps = t % PERIOD_S == 0
         first = left & started & ~gone; bench = avail & ~before
@@ -232,10 +244,23 @@ def game_events(row, game, const: dict, fouls_: dict, ejected: dict, scores: dic
             sl, k = int((left & started).sum()), int(left.sum())
             regimes = np.array([bool(first.any()) and not ps, ps, not ps and sl == 0, not ps and 0 < sl < k])
             keep = b[~disq]; P = c.stay[np.ix_(keep, keep)].astype(np.float32); P[np.arange(len(keep)), np.arange(len(keep))] = 0.0
-            out.append(Event(row.game_id, row.team_id, row.season, int(t), game.members[keep].astype(np.int64), x[~disq], came[keep], regimes,
-                             sl, int((came & started).sum()), k, mg, P))
+            ev = Event(row.game_id, row.team_id, row.season, int(t), game.members[keep].astype(np.int64), x[~disq], came[keep], regimes,
+                       sl, int((came & started).sum()), k, mg, P)
+            if net:
+                if rn is None:
+                    rn, qh = _chart_inputs(row, const)
+                ev.r, ev.r_out, ev.history_out, ev.left = rn[keep], rn[o], qh[np.ix_(keep, o)].astype(np.float64), game.members[o].astype(np.int64)
+            out.append(ev)
         last_out[left] = t; last_in[came] = t; gone |= left & started                 # the game's state after this second
     return out
+
+
+def _chart_inputs(row, const: dict) -> tuple[np.ndarray, np.ndarray]:
+    """(the members' chart inputs (m, len(net.names())) with the game's available players, their pair history (m, m, len(PAIR_HISTORY)))."""
+    from nba_depth_chart.chart import priority_inputs
+    from nba_depth_chart.replacement import pair_inputs, vacancy_inputs
+    v = vacancy_inputs(row.feats, row.roles, row.pairs, row.available, row.members, row.past, const)
+    return np.concatenate([priority_inputs(row.feats), v, row.roles], 1), pair_inputs(row.feats, row.roles, row.pairs, const)
 
 
 def together(Z: np.ndarray, pairs: np.ndarray) -> np.ndarray:
@@ -293,6 +318,7 @@ class Change:
     constants: dict = field(default_factory=lambda: dict(CONSTANTS))     # the numbers of the walk the inputs were counted with (the chart's)
     dnp_reason_out: bool = True                 # who was available, as the chart's walk had it (``Chart.dnp_reason_out``)
     report: dict = field(default_factory=dict)
+    net: object = None                          # ``change_net.ChangeNet``: networks beside the linear score, or None
 
     def effective(self, regimes) -> np.ndarray:
         """(len(BASE),) the weights at a change of these regimes: the shared weights plus each regime's copy that applies (the starters' copy
@@ -305,23 +331,28 @@ class Change:
         V = self.weights[_NP:_NQ].reshape(1 + len(REGIMES), len(TOGETHER))
         return V[0] + np.asarray(regimes, dtype=float) @ V[1:]
 
-    def scores(self, base: np.ndarray, regimes) -> np.ndarray:
-        """(n,) s_j of a bench of n players with inputs ``base`` (n, len(BASE)) at a change of these regimes."""
-        b = np.asarray(base, dtype=np.float64)
-        return b @ self.effective(regimes) + b[:, _ST] * (b @ self.weights[_NQ:])
+    def scores(self, base: np.ndarray, regimes, net=None) -> np.ndarray:
+        """(n,) s_j of a bench of n players with inputs ``base`` (n, len(BASE)) at a change of these regimes. ``net``: for a law with
+        networks, (r, r_out, history_out) as ``Event.net_inputs`` gives them."""
+        b = np.asarray(base, dtype=np.float64); s = b @ self.effective(regimes) + b[:, _ST] * (b @ self.weights[_NQ:])
+        if self.net is not None:
+            if net is None:
+                raise ValueError("a law with networks needs the chart inputs of the bench and of who left (Event.net_inputs)")
+            s = s + self.net.part(b, regimes, *net)
+        return s
 
-    def set_chances(self, base: np.ndarray, regimes, k: int, pairs: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    def set_chances(self, base: np.ndarray, regimes, k: int, pairs: np.ndarray | None = None, net=None) -> tuple[np.ndarray, np.ndarray]:
         """(every set of k of a bench of n players (sets, n), the chance of each): inputs ``base`` (n, len(BASE)), pair inputs ``pairs``
-        (n, n, len(TOGETHER)), none for no pair terms."""
-        Z = E.subsets(len(base), k); u = Z @ self.scores(base, regimes)
+        (n, n, len(TOGETHER)), none for no pair terms; ``net`` as for ``scores``."""
+        Z = E.subsets(len(base), k); u = Z @ self.scores(base, regimes, net)
         if pairs is not None and k > 1:
             u = u + together(Z, np.asarray(pairs, dtype=np.float64)) @ self.effective_pairs(regimes)
         return Z, np.exp(u - np.logaddexp.reduce(u))
 
-    def chances(self, base: np.ndarray, regimes, k: int, pairs: np.ndarray | None = None) -> np.ndarray:
+    def chances(self, base: np.ndarray, regimes, k: int, pairs: np.ndarray | None = None, net=None) -> np.ndarray:
         """(n,) the chance each of a bench of n players with inputs ``base`` (n, len(BASE)) and pair inputs ``pairs`` is among the k
-        who come in."""
-        Z, p = self.set_chances(base, regimes, k, pairs)
+        who come in; ``net`` as for ``scores``."""
+        Z, p = self.set_chances(base, regimes, k, pairs, net)
         return p @ Z
 
     def blocks(self) -> tuple[np.ndarray, np.ndarray]:
@@ -333,6 +364,12 @@ class Change:
 
     def save(self, path: Path) -> None:
         d = dict(weights=dict(zip(NAMES, self.weights.tolist())), constants={**self.constants, "dnp_reason_out": bool(self.dnp_reason_out)}, report=self.report)
+        if self.net is not None:
+            from nba_depth_chart.change_net import unlisted_history
+            d["net"] = dict(self.net.to_dict(self.report.get("chart")), unlisted_history=dict(
+                about="the pair history (pair_history) of two players with no history together, as replacement.pair_rates gives it: by the position "
+                      "step (0 guard .. 4 center) of the first, then of the second, when they did not both start the team's last game",
+                values=unlisted_history(self.constants).tolist()))
         Path(path).write_text(json.dumps(d, indent=1))
 
     @staticmethod
@@ -353,7 +390,11 @@ class Change:
             raise ValueError(f"{path}: inputs {names} are not this code's {NAMES}, nor those of a version fitted before its last inputs")
         W = np.zeros((1 + len(REGIMES), len(BASE))); W[:, :len(base)] = vals[:m].reshape(1 + len(REGIMES), len(base))
         constants, rule = own_constants(path, d.get("constants", {}))
-        return Change(np.concatenate([W.ravel(), vals[m:] if m < len(names) else np.zeros(len(pair_names)), u]), constants, rule, d.get("report", {}))
+        net = None
+        if "net" in d:
+            from nba_depth_chart.change_net import ChangeNet
+            net = ChangeNet.from_dict(d["net"], path)
+        return Change(np.concatenate([W.ravel(), vals[m:] if m < len(names) else np.zeros(len(pair_names)), u]), constants, rule, d.get("report", {}), net)
 
 
 def fit(events: list[Event], ridge=RIDGE, constants: dict | None = None, dnp_reason_out: bool = True) -> Change:
@@ -367,6 +408,9 @@ def fit(events: list[Event], ridge=RIDGE, constants: dict | None = None, dnp_rea
 
 def score(law: Change, events: list[Event]) -> dict[str, np.ndarray]:
     """Per event: the log loss of the set that came in, and whether it was the most likely set."""
+    if law.net is not None:
+        from nba_depth_chart import change_net
+        return change_net.score(law, events)
     loss, right = np.zeros(len(events)), np.zeros(len(events), bool)
     for Z, X, Q, R, y, qs in _groups(events):
         u = _utilities(law.weights, Z, X, Q, R); lz = np.logaddexp.reduce(u, axis=1); i = np.arange(len(y))

@@ -77,3 +77,48 @@ def test_the_fit_starts_at_the_chart_and_improves_on_it(rows, tmp_path):
                        data, sh, N.PENALTY, 1.0)[0] < N.objective(th, data, sh, N.PENALTY, 1.0)[0]
     c.save(tmp_path / "chart.json"); np.testing.assert_allclose(C.score(C.Chart.load(tmp_path / "chart.json"), ops)["loss"], C.score(c, ops)["loss"], atol=1e-12)
     pytest.raises(ValueError, N.fit, ops, C.Chart(base.priority[:11], base.vacancy, base.opponent, base.pair, base.opponent_mean, five=base.five))
+
+
+def ensemble(*charts):
+    c = charts[0]
+    return C.Chart(c.priority, c.vacancy, c.opponent, c.pair, c.opponent_mean, five=c.five, net=c.net, members=list(charts))
+
+
+def test_an_ensemble_averages_its_members_chances(rows):
+    rng = np.random.default_rng(7); a, b = (with_net(some_chart(rng), some_net(rng)) for _ in range(2)); ob = np.array([.5, .2, .1])
+    one, two = ensemble(a), ensemble(a, b)
+    for r in rows[4:9]:
+        np.testing.assert_allclose(start_probabilities(one, r, r.available, ob), start_probabilities(a, r, r.available, ob), atol=1e-13)
+        v = vacancy_inputs(r.feats, r.roles, r.pairs, r.available, r.members, r.past); W = pair_inputs(r.feats, r.roles, r.pairs)
+        ctx = C.five_context(r.feats, r.roles, r.past); x = a.net_inputs(r.feats, r.roles, v)
+        pa, Z = a.log_probs(a.scores(r.feats, r.roles, r.pairs, r.available, ob, r.members, r.past), r.roles, r.available, W, ctx, x)
+        pb, _ = b.log_probs(b.scores(r.feats, r.roles, r.pairs, r.available, ob, r.members, r.past), r.roles, r.available, W, ctx, x)
+        s = two.scores(r.feats, r.roles, r.pairs, r.available, ob, r.members, r.past); assert s.shape == (len(r.members), 2)
+        lp, Z2 = two.log_probs(s, r.roles, r.available, W, ctx, x); np.testing.assert_array_equal(Z, Z2)
+        np.testing.assert_allclose(np.exp(lp), (np.exp(pa) + np.exp(pb)) / 2, atol=1e-14)                 # the mean of the chances, not of the energies
+        np.testing.assert_allclose(start_probabilities(two, r, r.available, ob), (np.exp(pa) + np.exp(pb)) / 2 @ Z, atol=1e-13)
+        pytest.raises(ValueError, two.log_probs, s[:, 0], r.roles, r.available, W, ctx, x)              # one member's scores are not the ensemble's
+    ops = C.openings(rows); sa, sb, s2 = (C.score(c, ops)["loss"] for c in (a, b, two))
+    np.testing.assert_allclose(s2, -np.log((np.exp(-sa) + np.exp(-sb)) / 2), atol=1e-12); np.testing.assert_allclose(C.score(one, ops)["loss"], sa, atol=1e-13)
+    h, ha, hb = (history_table(c, rows) for c in (two, a, b)); np.testing.assert_allclose(h.priority, (ha.priority + hb.priority) / 2, atol=1e-13)
+
+
+def test_an_ensemble_saved_and_loaded(tmp_path, rows):
+    rng = np.random.default_rng(8); a, b, c = (with_net(some_chart(rng), some_net(rng)) for _ in range(3)); e = ensemble(a, b, c)
+    a.report, b.report = dict(seed=0), dict(seed=1); e.save(tmp_path / "chart.json"); d = C.Chart.load(tmp_path / "chart.json")
+    assert len(d.members) == 3 and [m.report for m in d.members[:2]] == [dict(seed=0), dict(seed=1)]
+    np.testing.assert_array_equal(history_table(e, rows).p_start, history_table(d, rows).p_start)
+    text = (tmp_path / "chart.json").read_text(); raw = json.loads(text)
+    assert raw["average"] == "chances" and "priority" not in raw and "net" not in raw and all("net" in m for m in raw["members"])
+    for change in (lambda x: x.update(average="energies"), lambda x: x.update(members=[]), lambda x: x.update(priority=x["members"][0]["priority"]),
+                   lambda x: x["members"][1].pop("net"), lambda x: x["members"][2]["priority"].pop("minutes_short_48")):
+        dd = json.loads(text); change(dd); (tmp_path / "bad.json").write_text(json.dumps(dd)); pytest.raises(ValueError, C.Chart.load, tmp_path / "bad.json")
+
+
+def test_a_seed_draws_other_networks(rows):
+    ops = C.openings(rows); base = C.fit(ops, ridge=1.0); data = N._Data(ops, base.opponent_mean); sh = N._shapes(data.d, data.k, data.p)
+    t0, t1 = N._unpack(N.start(sh, base), sh), N._unpack(N.start(sh, base, seed=1), sh)
+    assert not np.allclose(t0["W"], t1["W"]) and np.array_equal(t0["wl"], t1["wl"]) and (t1["a"] == 0).all()
+    np.testing.assert_array_equal(N.start(sh, base, seed=0), N.start(sh, base))
+    c = N.fit(ops, base, steps=5, ridge=1.0, seed=1); assert c.report["seed"] == 1 and c.net.report["seed"] == 1
+    assert "seed" not in N.fit(ops, base, steps=5, ridge=1.0).report                                  # seed 0's report as before

@@ -65,12 +65,12 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Specification of \code{nba_depth_chart} \enspace | \enspace 29 December 2026\\
+{\small Specification of \code{nba_depth_chart} \enspace | \enspace 30 December 2026\\
 In service since 28 December 2026: \code{2026-12-28_pair_net} \enspace | \enspace before it: \code{2026-12-22_last_game}, and \code{2026-12-20_depth_edge}\\
 Beside them: \code{2026-12-20_recent_play}; with who could play corrected, \code{2026-12-21_depth_edge_availability}\\
 and \code{2026-12-21_recent_play_availability}\\
 Beside the chart in service since 23 December 2026: the entry law \code{2026-12-23_entry}\\
-and since 29 December 2026 the every-change law \code{2026-12-26_starter_copy}; before it, \code{2026-12-25_together}}
+and since 30 December 2026 the every-change law \code{2026-12-29_change_net}; before it, \code{2026-12-26_starter_copy} and \code{2026-12-25_together}}
 
 \begin{keypoint}
 Before each game the model does three things for each team.
@@ -87,7 +87,7 @@ The counted graph is an input; no player or pair has a weight of its own. Sectio
 \end{keypoint}
 
 The model uses only games played before the one it describes. It is fitted to the 14,117 openings of 2018--19 to 2023--24 by maximum likelihood
-(Section~\ref{sec:fit}) and scored on the 2,460 of 2024--25. It covers the regular season. The code is named in each section; \code{docs/method.md} records how the inputs were chosen and
+(Section~\ref{sec:fit}) and scored on the 2,460 of 2024--25. It is fitted and scored on the regular season; the past states of 2024--25 also cover its play-in and playoffs (Section~\ref{sec:past-states}). The code is named in each section; \code{docs/method.md} records how the inputs were chosen and
 what did not help, and \code{docs/theory/depth_chart_theory.pdf} gives the theory that the pair inputs come from.
 
 The chart in service since 28 December 2026, \code{2026-12-28_pair_net}, is the chart of 22 December with a learned energy beside its linear one, fitted
@@ -796,6 +796,43 @@ the chart in service, with every weight of its networks.
 better by sign on 16 of 17 measures and worse on none. Through it, the game engine's spread, total and winners were level over 260 games. Its reader computes
 the networks (\code{spoke_chart.Net}). The chart has been in service since 28 December 2026.
 
+\textbf{Five fits averaged (stored 30 December 2026, not in service).} $J_\nu$ is not convex, so a fit depends on the seed of
+its start, by about as much as the networks gain: fitted to 2018--19 to 2022--23, four other seeds scored between $-0.0034$ and $+0.0123$
+against seed 0 on 2023--24. \code{2026-12-30_ensemble} holds $K=5$ fits of Equation~\eqref{eq:net-objective} that differ only in the seed $s\in\{0,\dots,4\}$
+with which $\mathbf W^{(1)}$ and $\mathbf W^{(2)}$ are drawn. Each fit, $(\hat w_s,\hat\vartheta_s)$, refits the linear weights as well, so member $s$ has a
+complete law $P_s(S\mid A,O)$ of the form~\eqref{eq:net}. The ensemble's chance is their mean,
+\begin{equation}\label{eq:ensemble}
+ P(S\mid A,O)=\frac1K\sum_{s=0}^{K-1}P_s(S\mid A,O),
+\end{equation}
+a mixture of the five laws, not one law with averaged energies (averaging the energies scored the same on 2023--24, $0.8438$
+against $0.8437$, and was not taken further). A list longer than 22 is cut by the members' mean score. Member 0 is the chart in service, to the last digit.
+In \code{chart.json}, \code{average} is \code{chances} and \code{members} lists the five members' weights, each with its own \code{net} and
+\code{report} (its seed). The numbers, the availability rule and \code{opponent_mean} are theirs, at the top, and there are no weights at the top. The
+tables keep their columns; $p_j(A)$ comes from Equation~\eqref{eq:ensemble}, and \code{priority} is the mean of the members' $\theta_j$. Seeds 0 and 3
+stopped at the 3,000-step limit; seeds 1, 2 and 4 converged in 1,211 to 1,939 steps.
+
+Under a rule written before the fits (\code{docs/literature_ideas.md}, idea 10), the average of the chances was chosen on 2023--24 ($0.8437$ against N2's $0.8584$,
+$-0.0146$, $-0.022$ to $-0.008$). Fitted to 2018--19 to 2023--24 (\code{scripts/fit.py}, form \code{ensemble}) and scored once on 2024--25:
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrl@{}}
+\toprule
+Openings of 2024--25 & Number & In service & Five averaged & Change (90\% interval) \\
+\midrule
+All & 2,460 & 1.0768 & \textbf{1.0568} & $-0.020$ ($-0.027$ to $-0.013$) \\
+A starter of the last game missing & 777 & 1.9398 & 1.8893 & $-0.051$ \\
+All five there, five changed & 552 & 1.7667 & 1.7446 & $-0.022$ \\
+All five there, five unchanged & 1,131 & 0.1473 & 0.1492 & $+0.002$ \\
+Five right & & 70.9\% & 71.6\% & \\
+\bottomrule
+\end{tabularx}
+\end{center}
+No single seed beat seed 0 clearly in both seasons. The gain is the average's, most of it where a starter of the last game is missing. The rotation
+model's reader is to compute $\log P(z\mid A)$ of Equation~\eqref{eq:ensemble} from the members' weights as one term of its opening law, and it will measure the
+chart before anyone decides.
+
 \section{Who comes in during a game}
 \label{sec:entry}
 The chart says who starts. Once the game is on, the question is who comes in when a starter goes out. The fill rates of Section~\ref{sec:graph}
@@ -875,8 +912,9 @@ stays is less likely. A second big is less likely to come in while bigs stay on 
 \subsection{Every change: a law fitted beside it}
 \label{sec:change}
 The entry law covers a starter's first exit. The every-change law (\code{change.py}) covers every change in regulation: re-entries, bench for bench, and the
-start of a period. The latest version is in service since 29 December 2026, beside the entry law: builds carry its scores by block (Section~\ref{sec:use}),
-which the rotation model's in-game step reads. The latest version, \code{2026-12-26_starter_copy}, gives a
+start of a period. A law of this kind is in service since 29 December 2026, beside the entry law: builds carry its scores by block (Section~\ref{sec:use}),
+which the rotation model's in-game step reads. The version in service since 30 December 2026, \code{2026-12-29_change_net}, is the linear law of this section
+with two networks beside it (the end of the section). Its linear law, that of \code{2026-12-26_starter_copy} (in service 29 to 30 December), gives a
 bench player who started the game a copy of the player weights of his own; \code{2026-12-25_together} added terms for two players who come in together,
 \code{2026-12-25_margin} the score to \code{2026-12-24_every_change}. This section describes the latest. Its plan and every form tried are in \code{docs/single_entry_law_plan.md}.
 
@@ -998,7 +1036,8 @@ against \code{2026-12-25_together}.
 \code{2026-12-24_every_change}: every change; reference one copy, one ridge & 47,444 & 1.4510 & 1.4119 & $-0.039$ ($-0.042$ to $-0.036$) \\
 \code{2026-12-25_margin}: every change; reference \code{2026-12-24_every_change} & 47,444 & 1.4119 & 1.3612 & $-0.051$ ($-0.055$ to $-0.047$) \\
 \code{2026-12-25_together}: every change; reference \code{2026-12-25_margin} & 47,444 & 1.3612 & 1.3286 & $-0.033$ ($-0.035$ to $-0.030$) \\
-\code{2026-12-26_starter_copy}: every change; reference \code{2026-12-25_together} & 47,444 & 1.3286 & \textbf{1.3151} & $-0.014$ ($-0.015$ to $-0.012$) \\
+\code{2026-12-26_starter_copy}: every change; reference \code{2026-12-25_together} & 47,444 & 1.3286 & 1.3151 & $-0.014$ ($-0.015$ to $-0.012$) \\
+\code{2026-12-29_change_net}: every change; reference \code{2026-12-26_starter_copy} & 47,444 & 1.3151 & \textbf{1.1082} & $-0.207$ ($-0.212$ to $-0.202$) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1070,6 +1109,26 @@ every change & 47,444 & 1.329 & 1.315 & 55.8\% & $-0.014$ ($-0.015$ to $-0.012$)
 1.291 with it ($-0.017$), against a copy only where bench players alone left ($-0.005$) and both copies ($-0.018$, within 0.001 and not converged). There every
 kind of change gains, with one coming in ($-0.014$) as with two or more ($-0.023$): a starter in for a bench player $-0.009$, a bench player in for a bench player
 $-0.040$, a starter in for a starter $-0.045$. Its first fit took 973 of the solver's steps, so the limit is now 2,000.}
+
+\textbf{Networks beside the law (in service since 30 December 2026).} \code{nba_depth_chart/change_net.py} adds two networks to $s_j$, as the chart's pair network adds
+to its energy (\code{docs/literature_ideas.md}, idea 8, form C3). With $\rho$ the change's regimes as 0/1, $\tilde x_j = (x_j - m_x)/s_x$ the law's 28 inputs
+standardized, $\tilde r_j = (r_j - m_r)/s_r$ the chart's 42 network inputs of Section~\ref{sec:position} standardized (with the game's available players),
+$c^H_{ij}$ the chart's pair history and $O$ the players who left,
+\begin{equation*}
+s_j \mathrel{+}= \mathbf{a}^\top \tanh\big(\mathbf{W}[\tilde x_j;\ \rho;\ \tilde r_j] + \mathbf{b}\big)
+ + \sum_{i \in O} \mathbf{c}^\top \tanh\big(\mathbf{P}[\tilde r_i + \tilde r_j;\ \tilde r_i \odot \tilde r_j;\ c^H_{ij};\ \rho] + \mathbf{e}\big),
+\end{equation*}
+with 16 and 8 hidden units; $m_x, s_x, m_r, s_r$ are the means and standard deviations over the fitted changes' bench players. It is fitted by the same
+exact likelihood from the linear law of the same seasons, the linear weights refitted with it, a penalty $\tfrac12 10^{-4}\lVert\theta\rVert^2$ on the
+networks' weights and at most 1,500 steps (\code{scripts/fit_change.py --net}). The version \code{2026-12-29_change_net} scores 1.0935 on 2023--24 (fitted to
+2018--19 to 2022--23) and 1.1082 on 2024--25 against 1.3151 for the law in service ($-0.207$, 90\% interval $-0.212$ to $-0.202$); a starter's first exit
+$-0.091$. Almost all of the gain is the player network's on the law's own inputs, which a linear score cannot bend. Builds with it carry the entry law's inputs
+themselves (\code{x_fill} \dots{} \code{x_guards} in \code{history_replacements}, \code{x_minutes_long_48} \dots{} in \code{history_own}); a pair with no
+history together takes the $c^H$ that \code{replacement.pair_rates} gives it (\code{net.unlisted_history} in \code{change.json}). In the rotation model's in-game step,
+fitted before 1 February 2025 and scored on the 17,131 changes after it, the next five's log loss fell by 0.103 (90\% interval 0.097 to 0.109) against
+its own best match, twice the 0.050 of \code{2026-12-26_starter_copy}; over 517 complete games it was clearly better on 11 of 17 measures (whole-game CRPS
+$-0.20$, player minutes error $-0.35$) and clearly worse on one, the count of changes (17.49 a game against 17.41; 16.52 observed). The users put it in
+service on 30 December 2026.
 
 The weights at a change of each regime, the shared weights plus the regime's copy (a starter's later exit uses the shared weights alone):
 
@@ -1199,10 +1258,13 @@ edge from $i$ to $j$ (\code{depth_edge_directed}) and the counts \code{fills} an
 (\code{shared}, \code{first}, \code{ps}, \code{bench}, \code{both}, \code{starter}), and \code{together_score_}$p$ for each block $p$ of its pair weights (the same but
 \code{starter}). \\
 \code{history_own.parquet} & as above & \code{own_score_}$b$ for each block, and the player's \code{minutes_short} (minutes a game) and \code{minutes_long_48}. \\
+\multicolumn{3}{@{}l}{\textit{With networks beside the law (\code{2026-12-29_change_net}) as well:}}\\
+\code{history_}\allowbreak\code{replacements.parquet} & as above & The entry law's inputs for the pair, \code{x_fill} \dots{} \code{x_guards}, which the networks read. \\
+\code{history_own.parquet} & as above & The player's own inputs, \code{x_minutes_long_48}, \code{x_start_long_logit}, \code{x_played_long}, \code{x_minutes_short_48}. \\
 \code{entries.parquet} & as above & The same 23 scores and \code{minutes_short} of \code{in}, before the team's next game. \\
 \code{entries_}\allowbreak\code{unlisted.parquet} & ordered pair of position steps & The same for a pair with no history together, such as a player not on his team's
 list (\code{out_step}, \code{in_step}, 0 for a guard to 4 for a center); the own columns are those of a player with no record, the league's running means. \\
-\code{change.json} & & Its weights and numbers. \\
+\code{change.json} & & Its weights and numbers; with networks, their weights and scaling under \code{net}. \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1248,6 +1310,17 @@ build with that chart. The hub declared the new columns before the chart was put
 \code{mem_hub1225_v1w_dnp_s0_pnet}, fits its opening law on the build \code{2026-12-27_6123a3e32c1c} of the chart in service, computes the networks
 (\code{spoke_chart.Net}), and reads the past states \code{2024-25_4136155c3495}; this spoke pins that build in the handoff (\code{PINNED.json}) so the hub
 keeps it while the release is in service.
+
+\textbf{Past states.}\label{sec:past-states} \code{scripts/state_history.py}, run only when asked, writes \code{current}, \code{replacements}, \code{entries}
+and \code{entries_unlisted} as they stood on the morning of every past team-game of a season, over the game's own list with the last game's available players,
+to the handoff folder \code{nba_depth_chart_state}. A reader replays a past game from another available set than the one that played. Before writing, it checks
+that the state with the game's available players gives the game's \code{history} rows exactly, that on one date the state is what the nightly update
+would have published that morning, and that the every-change scores equal those of the game's own tables. With \code{--postseason} the walk goes on through
+the season's play-in and playoff games (game ids beginning 005 and 004), so the state before each holds the earlier ones and nothing later, and a fourth
+check requires the regular-season rows to equal the stored version's. The chart and the laws were fitted on regular-season games only. On the 90 play-in
+and playoff games of 2024--25 (\code{2024-25_postseason_086a453c50c8}) the chart's log loss over the starting fives was 0.555 (five right 86.1\%) against
+1.077 (70.9\%) in the regular season, and the every-change law's 1.279 over 3,784 changes against 1.315: playoff starters are steadier, and the law is no
+worse there.
 
 \textbf{The weights belong to whatever was calibrated to them.} A model that adds these scores to its own should keep its own copy of the weights, read only
 the data afresh, and fit its calibration again before it takes new weights. The rotation model works this way

@@ -16,11 +16,12 @@ model's simulated games.
 | 5 | the whole five's roles (log-determinant) | Gartrell, Paquet and Koenigstein 2019 | not kept: −0.0021 on 2023-24, interval just across zero |
 | 6 | standing that drifts; copying recent fives | Glickman 1993; Benson, Kumar and Tomkins 2018 | not kept: no gain on 2023-24 |
 | 7 | a learned energy for who starts (a pair network beside the chart's inputs) | energy-based models; neural set functions | kept: N2, −0.0128 on 2023-24 and −0.0247 on 2024-25; stored as `2026-12-28_pair_net` (`net.py`), in service since 28 December 2026 |
-| 8 | a neural every-change law, its player encoder shared with the chart's (multi-task) | multi-task learning; energy-based set choice | under way: rule written 29 December 2026 (below) |
-| 9 | gradient-boosted trees as the pair energy: a check of whether the gain is the interactions or the network | functional gradient boosting of a conditional logit | planned, a check |
-| 10 | several fits of `pair_net` from different seeds, averaged | deep ensembles (Lakshminarayanan, Pritzel and Blundell 2017) | planned |
-| 11 | self-attention over the available players before the pair network | Set Transformer (Lee et al. 2019) | planned; needs automatic differentiation (PyTorch) |
-| 12 | a sequence encoder over the team's recent games | transformers or GRUs over event sequences | planned; needs automatic differentiation |
+| 8 | a neural every-change law, its player encoder shared with the chart's (multi-task) | multi-task learning; energy-based set choice | kept: C3 (a player network and one between entrant and leavers), −0.197 on 2023-24 and −0.203 on 2024-25; stored as `2026-12-29_change_net` (−0.207 on 2024-25); in the rotation model −0.103 at observed changes, better on 11 of 17 in complete games; in service since 30 December 2026 |
+| 9 | gradient-boosted trees as the pair energy: a check of whether the gain is the interactions or the network | functional gradient boosting of a conditional logit | done, a check: the gain is the interactions; trees in place of the networks (T1) −0.016 below N2 on 2023-24, −0.009 on 2024-25 with the interval reaching zero, so not kept |
+| 9b | the pair trees fitted with the chart's energy (L: linear and trees; J: N2 and trees) | backfitting a conditional logit with boosted trees | not kept: T2 chosen on 2023-24 (−0.007 against N2), −0.0007 on 2024-25 with the interval across zero; fitting together (L, J) did not beat trees on M0 held fixed |
+| 10 | several fits of `pair_net` from different seeds, averaged | deep ensembles (Lakshminarayanan, Pritzel and Blundell 2017) | kept on the log: EP chosen on 2023-24 (−0.015 against N2), −0.020 on 2024-25 (−0.027 to −0.013); stored as `2026-12-30_ensemble` (1.0568 on 2024-25, member 0 = `pair_net` exactly); not in service, the rotation model to measure it |
+| 11 | self-attention over the available players before the pair network | Set Transformer (Lee et al. 2019) | not kept: neither form passed on 2023-24 against N2+ (pooling D −0.008, interval reaching +0.0004; attention A +0.016, overfit), so nothing was scored on 2024-25 |
+| 12 | a sequence encoder over the team's recent games | transformers or GRUs over event sequences | on 2023-24 the window W passed against N2+ (−0.012, −0.017 to −0.008), the GRU did not move; the 2024-25 confirmation is running |
 
 ## 1a. The pairs version with the score version's weights when one player comes in (26 December 2026)
 
@@ -414,8 +415,443 @@ $\tfrac{\lambda}{2}\lVert\theta\rVert^2$.
 Reported, not gated: by how many came in, who left, who came in and period. Nothing goes in service from this log: a kept form goes to the user, then to the
 rotation model and the game engine, as idea 7 did.
 
+**Checks (29 December 2026).** With the stored weights of the law in service, the torch law gave `change.score`'s loss on all 47,444 changes of 2024-25
+to 3.6e-14, and its gradient agreed with central differences, as did each network form's. C0 fitted to 2018-19 to 2022-23 (817 steps) gave 1.29082
+on 2023-24 against the reference's 1.29083.
+
+**The penalty.** C2 fitted to 2018-19 to 2021-22 and scored on 2022-23 (46,502 changes; C0 1.2993): $\lambda = 10^{-2}$ 1.2437, $10^{-3}$ 1.1228,
+$10^{-4}$ 1.1073. So $\lambda = 10^{-4}$; the two lower values stopped at 1,500 steps without converging.
+
+**Result on 2023-24.** Fitted to 2018-19 to 2022-23 and scored on 2023-24 (46,052 changes); C0 1.2908, the set that came in the most likely 57.2%:
+
+| form | log loss | less C0 | 90% interval | set right | first exits | bench only | period start | fit |
+|---|---|---|---|---|---|---|---|---|
+| S | 1.2837 | −0.0071 | [−0.0082, −0.0059] | 57.3% | −0.011 | −0.003 | −0.010 | converged, 456 steps |
+| C1 | 1.1177 | −0.1731 | [−0.1788, −0.1674] | 62.1% | −0.055 | −0.143 | −0.287 | 1,500 steps |
+| C2 | 1.1010 | −0.1898 | [−0.1959, −0.1838] | 62.6% | −0.090 | −0.159 | −0.306 | 1,500 steps |
+| C2S | 1.1011 | −0.1897 | [−0.1959, −0.1836] | 62.5% | −0.091 | −0.161 | −0.307 | 1,500 steps |
+| C3 | 1.0942 | −0.1966 | [−0.2031, −0.1903] | 62.8% | −0.098 | −0.167 | −0.314 | 1,500 steps |
+
+Every form passes; C3 is best, and no simpler form is within 0.001 of it, so C3 is chosen. Nearly all of the gain is C1's: a player network on the law's
+own 28 inputs and the regimes, all known at the change and all in the linear law already. A linear law cannot bend its inputs: how long a player has
+rested, how much of his usual minutes he has left and how late it is in a lopsided game act on his chances together and not in a straight line. The gain
+is largest where several come in at once (−0.44 for three or more), in the fourth quarter (−0.28) and when bench players replace bench players (−0.37),
+and smallest at a starter's first exit (−0.05). The chart's player inputs add 0.017 (C2), the chart's own pair encoder little (S alone −0.007; C2S
+nothing over C2), and a network of its own between the entrant and each leaver 0.007 more (C3). No network fit converged in 1,500 steps.
+
+**Confirmed on 2024-25.** C3 fitted to 2018-19 to 2023-24 (267,372 changes; 1,500 steps, not converged, 24 minutes) and scored once on 2024-25 (47,444
+changes), against the law in service (1.3151; C0 refitted here gives the same, 1.31508):
+
+| | log loss | less the law in service | 90% interval | set right |
+|---|---|---|---|---|
+| C3 | 1.1117 | −0.2034 | [−0.2091, −0.1978] | 61.6% against 55.9% |
+
+By who left: a starter's first exit −0.086, starters later −0.224, bench only −0.167, both −0.260, the start of a period −0.337. By who came in: bench for
+bench −0.363, starter for starter −0.186, bench in for a starter −0.177, a starter in for bench −0.138, mixed −0.303. By period −0.088, −0.199, −0.209,
+−0.285; by how many came in −0.157 (one), −0.244 (two), −0.425 (three or more). Every interval is below zero. C3 is kept: the largest gain in any law
+of this spoke since the entry law.
+
+To use it, the law would store the networks' weights and scaling beside its linear weights, and the build's tables, which today give each block's
+linear score for a reader to sum, would have to carry the networks' inputs (a player's 28 inputs and his 42 chart inputs, the leavers, the chart's
+pair history) or the network's score at each change; the rotation model's in-game step, whose nightly check pins `change.json`, would need the formula
+and a refit. Whether to package it is the user's decision; the rotation model hears of it before anything reaches a build.
+
+**Packaged (29 December 2026).** On the user's word, `scripts/fit_change.py --net` stored `2026-12-29_change_net` (`nba_depth_chart/change_net.py`; the networks under `net` in `change.json`, in numpy, without PyTorch). With the confirmed weights the package's chances equal the experiment's to 12 digits. Fitted afresh, it scores 1.0935 on 2023-24 (fitted to 2018-19 to 2022-23) and 1.1082 on 2024-25 (fitted to 2018-19 to 2023-24), 0.2069 below the law in service (90% interval 0.2015 to 0.2122); a starter's first exit −0.091. Builds with it add the entry law's inputs themselves to `history_replacements` (`x_fill` .. `x_guards`) and `history_own` (`x_minutes_long_48` .. `x_minutes_short_48`), which the networks read. It is not in service: the rotation model is writing its reader and will measure it on a trial build and a trial 2024-25 state, then both users decide.
+
+**Downstream (30 December 2026).** The rotation model's reader matched the stored chances (3.2e-15 for the law alone, 4.5e-7 end to end on the
+200 parity changes). On the trial build, fitted before 1 February 2025 and scored on the 17,131 observed changes after it, its next-five log loss
+fell from 3.3947 to 3.2916 with this law, −0.1030 (90% interval −0.1091 to −0.0966), twice the −0.0504 of `starter_copy`; the next five exactly
+right rose from 21.8% to 23.4% (22.9% with `starter_copy`); every group gained, a starter's first exit by −0.179. Over 517 complete games, 40 draws
+each, against the release in service with the same seeds: clearly better on 11 of 17 measures (whole-game CRPS −0.20, quarter CRPS −0.26, player
+minutes error −0.35, partner error −1.0, first exit −0.036), clearly worse on one (changes a game 17.49 against 17.41; 16.52 observed), level on 5.
+The first exit, which `starter_copy` lost, now gains. Service needs the build in the hub with its tables, a past state with entries, and a new pinned
+`change.json` in the rotation model's nightly check; the decision is the users'.
+
+**In service (30 December 2026).** Both users put it in service: this spoke's nightly from 15:22 UTC, the first build under it `2026-12-29_6519d17e28e5` (newest in the hub from 15:27), and the rotation model's release `mem_hub1225_v1w_dnp_s0_pnet_netmix` from 15:27, the neural law on half of each night's draws and its best match on the other half, its nightly pinned to this `change.json` (sha 852c3b22…). The 2024-25 past state under it is `2024-25_4f526fdb8b34`.
+
 **What is not tried here.** Fitting the chart and the law together, one encoder trained on both (multi-task in full), would change the chart in service; it
 is worth trying only if S or C2S, which borrow the chart's encoder as it is, gain.
+
+## 9. Boosted trees as the pair energy: a check (30 December 2026)
+
+The pair network of idea 7 (N2) gained −0.0128 on 2023-24 and −0.0247 on 2024-25. Is that gain the interactions between two
+players, which any flexible learner given the same inputs would find, or the network's form, a smooth function fitted together
+with the linear weights? Gradient-boosted regression trees are the usual other learner (`experiments/boosted_pairs.py`).
+
+**Forms.** With $z_{ij} = [x_i + x_j,\ x_i \odot x_j,\ q_{ij}]$, the 88 inputs N2's pair network sees, and $h$ a sum of
+regression trees:
+
+- T1: $u(F) = u_{M0}(F) + \sum_{i<j \in F} h(z_{ij})$, M0's linear energy held fixed: trees in place of the networks;
+- T2: $u(F) = u_{N2}(F) + \sum_{i<j \in F} h(z_{ij})$, N2's energy held fixed: what is left between two players that the
+  network misses.
+
+**Fit.** Newton boosting of the exact likelihood over every five. For a pair the gradient of the loss is
+$P(i, j \in F \mid A) - 1[i, j \text{ both started}]$ and the Hessian is taken as its diagonal $P(1 - P)$. Trees of depth 3,
+step 0.1, leaf ridge 1, at least 5 of Hessian on each side of a split, each input cut into at most 32 bins at quantiles of the
+fit's pairs. These are fixed; only the number of rounds is chosen.
+
+**Rule, written down before scoring.**
+
+- Rounds per form: fitted to 2018-19 to 2021-22, the count (at most 1,000) with the lowest 2022-23 log loss. T2's fixed
+  energy there is N2 fitted again to 2018-19 to 2021-22 as in idea 7 ($\lambda = 10^{-2}$).
+- Each form is fitted to 2018-19 to 2022-23 with its count and scored on 2023-24, against M0 and against N2 fitted to the same
+  seasons (0.8584).
+- How T1 reads: "the interactions" if its 90% interval against M0 is below zero and its gain is at least half N2's
+  ($\le -0.0064$); "the network" if its interval reaches zero or its gain is under a quarter of N2's ($> -0.0032$);
+  otherwise "both".
+- A form whose 90% interval against N2 is below zero on 2023-24 is fitted to 2018-19 to 2023-24 with the same count and
+  scored once on 2024-25 against N2 (1.0768, the chart in service); it is kept if its interval there is below zero too. If
+  both forms pass, only the one further below N2 is scored. Otherwise nothing is scored on 2024-25. Nothing goes in service
+  from this log.
+
+**Checks before any score.** With no trees the loss equals the fixed energy's exactly; the pair gradient matches finite
+differences (largest error 2e-8); one tree lowers the loss. A round takes about 2 seconds on the inner fit's 662,608 pairs.
+
+**Result (30 December 2026).** The 2022-23 log loss was lowest after 133 rounds for T1 (0.8905 from M0's 0.9174) and 106 for T2
+(0.9038 from N2's 0.9103); past that the trees fit the fit's seasons and lose on the next (T1 0.9321 at 1,000 rounds). T2's
+N2, fitted again to 2018-19 to 2021-22, converged at 2,635 steps and scores 0.9103 on 2022-23, not idea 7's 0.9063 (that run
+stopped at 3,000 steps after it crashed and was rerun on one thread); this touches only T2's count of rounds. Fitted to
+2018-19 to 2022-23 and scored on 2023-24 (2,460 games; M0 0.8712, N2 0.8584):
+
+| form | log loss | less M0 | 90% interval | less N2 | 90% interval | changed | unchanged | five right |
+|---|---|---|---|---|---|---|---|---|
+| T1 | 0.8428 | −0.0284 | [−0.0362, −0.0211] | −0.0156 | [−0.0263, −0.0046] | −0.0385 | −0.0104 | 77.2% |
+| T2 | 0.8514 | −0.0197 | [−0.0332, −0.0069] | −0.0070 | [−0.0116, −0.0024] | −0.0238 | −0.0125 | 77.6% |
+
+T1 reads "the interactions": trees given N2's pair inputs, with M0's energy held as it was, gain more than the network did.
+Both forms pass against N2; T1 is further below, so only T1 is scored on 2024-25. Fitted to 2018-19 to 2023-24 (133 rounds)
+and scored on 2024-25 (2,460 games), against M0 (1.1016) and N2, the chart in service (1.0768):
+
+| form | log loss | less M0 | 90% interval | less N2 | 90% interval | changed | unchanged | five right |
+|---|---|---|---|---|---|---|---|---|
+| T1 | 1.0679 | −0.0337 | [−0.0428, −0.0247] | −0.0089 | [−0.0197, 0.0012] | −0.0409 | −0.0182 | 71.2% |
+
+T1 is not kept: its interval against N2 reaches zero on 2024-25. The check's answer is plain all the same. The pair network's
+gain is the interactions between two players, not the network: trees on the same inputs, with no player network and the
+linear weights left at M0's, gain as much or more (−0.034 against M0 on 2024-25, N2 −0.025), in changed and unchanged games
+alike. Trees also find something N2 misses (T2, −0.007 on 2023-24), which was not scored on 2024-25 under the rule. A
+combined chart (N2's networks with trees, or trees refitted with the linear weights) would be a new form for a new rule,
+not a reading of this one.
+
+## 9b. Pair trees fitted with the chart's energy (30 December 2026)
+
+Idea 9 left two leads. Trees on top of N2 held fixed (T2) gained on N2 where the available players changed (−0.0117 on
+2023-24), but less than trees on M0's linear energy (T1), as if N2, fitted first, had taken part of the pair signal less well
+than trees would. Here the trees and the energy are fitted together (`experiments/boosted_pairs.py`, `inner2` to `confirm2`).
+
+**Forms.** In cycles: trees on the energy held fixed (Newton boosting as in idea 9, the same settings), then the energy refitted
+with the trees held fixed (the exact likelihood, L-BFGS-B from where it stands, at most 500 steps; the chart's ridge on the
+linear weights, $\lambda = 10^{-2}$ on the networks), at most three cycles; the trees add up across cycles.
+
+- L: M0's linear energy and the trees (no networks), from M0;
+- J: N2's networks and linear energy and the trees, from N2;
+- T2 of idea 9 (N2 held fixed, one round of trees) is the third form, already fitted and scored on 2023-24.
+
+**Rule, written down before the fits.**
+
+- Schedule per form: fitted to 2018-19 to 2021-22 (J from N2 fitted to the same seasons, as T2's was). Each cycle boosts 300
+  rounds and keeps the count with the lowest 2022-23 log loss; after each cycle's refit the 2022-23 log loss is kept, and the
+  number of cycles is the one where it is lowest.
+- Each form is fitted to 2018-19 to 2022-23 with its schedule and scored on 2023-24 against N2 fitted to the same seasons
+  (0.8584). A form passes if its 90% interval against N2 is below zero; chosen is the first of T2, L, J that passes and is
+  within 0.001 of the lowest log loss of those that pass.
+- Only the chosen form is fitted to 2018-19 to 2023-24 and scored once on 2024-25 against N2, the chart in service (1.0768).
+  That score is not clean: these forms were written after T1's score on 2024-25 had been seen, and 2025-26 may not be scored.
+  So a form kept here (its interval against N2 below zero on 2024-25 too) is put to the rotation model, whose measurement on
+  2024-25 from February decides with the users whether it is packaged; nothing goes in service from this log.
+
+**Checks before any fit.** With no trees the refit's objective and gradient equal `neural_energy.objective`'s exactly; with
+trees its gradient matches finite differences to 3e-9 (the weights on the chart's single-precision inputs, whose finite
+differences are float32 noise in `neural_energy` too, left out).
+
+**Result (30 December 2026).** The schedules, fitted to 2018-19 to 2021-22 and read on 2022-23: L kept 133, 209 and 21 rounds in
+three cycles (2022-23 after each refit 0.9091, 0.8959, 0.8951); J kept 106, 29 and 9 (0.9007, 0.8999, 0.8991). Refitting the
+energy after the trees lowered the fit's loss and raised 2022-23's for L (0.8905 after the first trees, 0.9091 after the
+refit); for J it moved little either way. Fitted to 2018-19 to 2022-23 and scored on 2023-24 (2,460 games; M0 0.8712, N2 0.8584):
+
+| form | log loss | less N2 | 90% interval | less M0 | changed | unchanged | five right |
+|---|---|---|---|---|---|---|---|
+| T2 | 0.8514 | −0.0070 | [−0.0116, −0.0024] | −0.0197 | −0.0238 | −0.0125 | 77.6% |
+| L | 0.8548 | −0.0036 | [−0.0150, 0.0081] | −0.0164 | −0.0245 | −0.0018 | 76.9% |
+| J | 0.8522 | −0.0061 | [−0.0121, −0.0005] | −0.0189 | −0.0251 | −0.0079 | 77.3% |
+
+T2 and J pass; T2 has the lowest log loss and is the simplest, so T2 is chosen. Fitted to 2018-19 to 2023-24 (106 rounds on
+N2 of the same seasons) and scored once on 2024-25 (not clean, as the rule says), against N2 (1.0768):
+
+| form | log loss | less N2 | 90% interval | less M0 | changed | unchanged | five right |
+|---|---|---|---|---|---|---|---|
+| T2 | 1.0762 | −0.0007 | [−0.0057, 0.0044] | −0.0254 | −0.0246 | −0.0273 | 71.1% |
+
+Nothing is kept. Fitting the trees and the energy together does not beat trees on M0 held fixed (T1, 0.8428 on 2023-24): the
+refit fits the fit's seasons better and the next season worse, most for the linear energy (L). Trees on top of N2 (T2) gain
+on 2023-24 but not on 2024-25. Of all the pair-tree forms, T1 is still the best on both seasons (−0.0156 and −0.0089 against
+N2), but not surely on 2024-25. What the pair network leaves between two players is small, and no form here finds it surely.
+
+## 10. Several fits of the pair network, averaged (30 December 2026)
+
+The pair network (N2, `pair_net`) is fitted once, from networks drawn with seed 0, and its fit stops where L-BFGS-B stops; a
+fit from another draw ends elsewhere. Averaging several such fits (deep ensembles; Lakshminarayanan, Pritzel and Blundell 2017)
+removes some of that chance and often predicts better than any one of them (`experiments/seed_ensemble.py`).
+
+**Forms.** Five members, each N2 fitted exactly as in idea 7 (from M0's fit, $\lambda = 10^{-2}$, at most 3,000 steps), its
+networks drawn with seed $s \in \{0, \dots, 4\}$; seed 0 is idea 7's own fit (for 2024-25, the chart in service). With
+$P_s$ and $u_s$ member $s$'s chances and energy:
+
+- EP, the chances averaged: $P(F \mid A) = \frac15 \sum_s P_s(F \mid A)$;
+- EU, the energies averaged: $P(F \mid A) \propto \exp \frac15 \sum_s u_s(F)$.
+
+There is nothing to tune: the number of members and the penalty are fixed here, so there is no inner fit on 2022-23.
+
+**Rule, written down before the fits.** Members 1 to 4 are fitted to 2018-19 to 2022-23. EP and EU are scored on 2023-24
+against N2 (seed 0, 0.8584); a form passes if its 90% interval against N2 is below zero, and the chosen form is the first of
+EP, EU that passes and is within 0.001 of the lowest log loss of those that pass. Only then are members 1 to 4 fitted to
+2018-19 to 2023-24, and the chosen form scored once on 2024-25 against N2 (1.0768); it is kept if its interval there is below
+zero too. Each member's own score is reported beside the ensemble's, to show how far a single fit depends on its seed.
+Nothing goes in service from this log: a kept ensemble would store five networks in `chart.json`, and the rotation model's
+reader, which recomputes the stored chances, would need to average them; it would measure it before anyone decides.
+
+**Check before the fits.** With one member, both forms give that member's own log loss (to 2e-15) and its five.
+
+**2023-24 (fitted to 2018-19 to 2022-23).** All members converged (1,538 to 2,456 steps). One fit depends on its seed by about
+as much as N2 beat M0: member 3 is worse than seed 0 by 0.012, its interval above zero.
+
+| | log loss | against N2 (90% interval) | five right |
+|---|---|---|---|
+| M0 | 0.8712 | | 0.768 |
+| N2 (seed 0) | 0.8584 | | |
+| seed 1 | 0.8550 | −0.0034 (−0.0126, 0.0058) | |
+| seed 2 | 0.8569 | −0.0015 (−0.0116, 0.0079) | |
+| seed 3 | 0.8707 | +0.0123 (0.0016, 0.0224) | |
+| seed 4 | 0.8560 | −0.0024 (−0.0132, 0.0078) | |
+| EP | 0.8437 | −0.0146 (−0.0218, −0.0078) | 0.780 |
+| EU | 0.8438 | −0.0146 (−0.0212, −0.0081) | 0.779 |
+
+Both pass; EP has the lower log loss, so EP is chosen. Against M0, EP gains on openings where the five changed (−0.032) and where
+it did not (−0.019).
+
+**2024-25 (fitted to 2018-19 to 2023-24), scored once.** Members 0 and 3 stopped at the 3,000-step limit, the others converged
+(1,211 to 1,939 steps).
+
+| | log loss | against N2 (90% interval) |
+|---|---|---|
+| M0 | 1.1016 | |
+| N2 (seed 0, in service) | 1.0768 | |
+| seed 1 | 1.0720 | −0.0048 (−0.0144, 0.0048) |
+| seed 2 | 1.0647 | −0.0121 (−0.0221, −0.0026) |
+| seed 3 | 1.0792 | +0.0024 (−0.0073, 0.0120) |
+| seed 4 | 1.0700 | −0.0068 (−0.0168, 0.0032) |
+| EP | **1.0568** | **−0.0200 (−0.0267, −0.0133)** |
+
+EP against M0: −0.0448 (−0.0564, −0.0334); five changed −0.054, unchanged −0.026; five right 0.716 against 0.708.
+
+**Conclusion.** Kept on the log: the ensemble beats the chart in service on 2024-25 by 0.020, close to the 0.025 by which N2
+beat M0 (1.1016 to 1.0768), and more than twice the trees' gain (idea 9, −0.009). The gain comes from averaging, not from a
+lucky seed: no single member's interval is clearly below zero in both seasons. Nothing changes in service. To use it, `chart.json`
+would carry five networks, the chart would average the five members' chances, and the rotation model's reader, which recomputes
+the stored chances, would have to do the same; it would then measure the ensemble before the users decide.
+
+**Packaged (30 December 2026).** The user approved packaging the ensemble. `chart.Chart.members` holds the five members, `net.fit` takes the seed and
+`scripts/fit.py --form ensemble` fits them. `2026-12-30_ensemble` reproduces the experiment: 1.0568 on 2024-25 and 71.6% five right. Its member 0 is
+`2026-12-28_pair_net` to the last digit, and the members' steps are the experiment's. The rotation model will compute log P_EP(z | A) from the members'
+weights as one term of its opening law, and will measure the chart on a scratch build before anyone decides.
+
+**In the rotation model's opening law (30 December 2026).** Its law (release v1y) was fitted with the chart term log P_EP on the 1,422 openings of
+2024-25 before 1 February and scored on the 1,038 after. The pair was the same-data build of `pair_net`.
+
+- Log loss: 1.1586 against 1.1796, −0.0210 (−0.0305 to −0.0119). Five right: 69.5% against 68.8%, +0.007 (−0.003 to +0.016).
+- By group: changes by the coach's choice 1.743 against 1.765; forced changes 1.858 against 1.894; unchanged fives 0.136 against 0.143.
+- Its reader reproduced the stored chances on all 2,460 team-games (2.3e-15).
+
+The gain is about as large as in this spoke's own score. Its complete-game backtest waits for its user.
+
+## 11. Who else is available, read by attention (rule written 30 December 2026)
+
+**Why.** In N2 a player's inputs $x_j$ are his own: who else is available tonight reaches them only through the vacancy inputs
+(which of the last game's starters are missing, and who stood behind them) and through the fives he could be in. A coach chooses
+among the players he has, so a guard's chance may depend on the other guards and bigs available even when neither of them would
+start. Linear context terms for this gained nothing (idea 3, at most −0.0007), but the pair network showed that the gains are in
+interactions (ideas 7 and 9). Here the pair network also sees a summary of the other available players, learned from their inputs
+(`experiments/set_attention.py`).
+
+**Forms.** For player $j$ in tonight's available set $A$, a context $c_j \in \mathbb{R}^8$ is made from the other available players'
+scaled inputs $\tilde x_i$, $i \in A \setminus \{j\}$:
+
+- D, pooling (Deep Sets; Zaheer et al. 2017): $c_j = \frac{1}{|A| - 1} \sum_{i \ne j} \tanh(V \tilde x_i + f)$;
+- A, attention (one block, one head, as in the Set Transformer; Lee et al. 2019): with $q_j = Q \tilde x_j$, $k_i = K \tilde x_i$ and
+  $v_i = V \tilde x_i$ of 8 entries each, $c_j = \sum_{i \ne j} \alpha_{ji} v_i$, where $\alpha_{ji} = \exp(q_j^\top k_i / \sqrt 8) / \sum_{l \ne j} \exp(q_j^\top k_l / \sqrt 8)$.
+
+In both, the pair network's input grows from $[\tilde x_i + \tilde x_j,\ \tilde x_i \odot \tilde x_j,\ q_{ij}]$ (88 entries) by
+$[c_i + c_j,\ c_i \odot c_j]$ (16 more): the context of a five comes in through its pairs, as everything else of N2's does. $c_j$
+depends on $A$ and not on the five, so it is computed once for each opening, and the sum over every five stays exact. Nothing has
+a weight of its own for any player or team.
+
+**Fit.** Each form starts at N2's own fit to the same seasons (seed 0: `choose_N2` to 2022-23, `confirm_N2` to 2023-24). The
+weights from the 16 new inputs into the pair network start at zero, so the start is N2 exactly. $Q$, $K$ and $V$ are drawn with
+seed 0 (normal, standard deviation $1/\sqrt{42}$), and $f$ starts at zero. All the weights are then fitted together, with
+L-BFGS-B, at most 3,000 steps, the chart's ridge on the linear weights and $\lambda = 10^{-2}$ on every network weight (N2's
+penalty, not chosen again), so there is no inner fit. The gradient comes from PyTorch in double precision, checked against
+finite differences.
+
+**A control, N2+.** The 2024-25 N2 stopped at its 3,000-step limit without converging, so a form fitted onward from it could gain
+from N2's own extra steps rather than from the context. N2+ is N2 fitted onward from its own fit, under the same limit, with no
+context. Each form is compared with N2+ at the same cut. On 2023-24 N2 had converged (1,611 steps), so N2+ should stay at N2's 0.8584.
+
+**Rule, written down before the fits.**
+
+1. Fit D, A and N2+ to 2018-19 to 2022-23 and score them on 2023-24.
+2. A form passes if the 90% interval of its difference from N2+ is below zero.
+3. The chosen form is the first of D, A (the simpler first) that passes and is within 0.001 of the lowest log loss of those that pass.
+4. Only then fit the chosen form and N2+ to 2018-19 to 2023-24, and score them once on 2024-25. The chosen form is kept if its
+   interval against N2+ is below zero there too.
+
+Each score is also reported against N2 itself (0.8584 and 1.0768), with the openings split as in idea 10 (a starter of the last
+game missing; all five there, the five changed or not). The intervals resample games, not seeds. Idea 10 showed that a single fit
+can move by about 0.01 with its seed, so a gain near the threshold would be read with that in mind.
+
+**Against the ensemble.** The comparison is single fit against single fit. If a form is kept, whether an ensemble of it beats
+the five-seed ensemble (idea 10) would need a rule of its own. 2024-25 would then have been seen twice, so that comparison would be
+read as weaker evidence.
+
+**Checks before the fits.**
+
+1. With the new weights at zero, each form's loss on 2023-24 equals N2's to $10^{-10}$.
+2. The gradient agrees with finite differences.
+3. Reordering the available players reorders the contexts and changes no chance.
+4. A player who is not available changes nothing.
+
+**The checks, run 30 December 2026 before any fit** (`experiments/set_attention.py check`):
+
+1. With the new weights at zero, D and A give N2+'s loss on every opening of 2023-24 exactly (largest difference 0). N2+ at
+   its start matches idea 7's N2 to 9.5e-7 on an opening, and both means are 0.858374. The difference is the single precision of
+   the five's inputs, which this code sums in another order. The 1e-10 of the rule holds between the forms and N2+, which is the
+   comparison the rule makes.
+2. On 60 openings with random weights, the largest relative gradient error is 1.8e-9 (D), 1.9e-9 (A) and 2.4e-9 (N2+). Forty
+   weights were checked for D and A (twenty of them new) and twenty for N2+; the five's weights were left out, being in single
+   precision as in idea 7.
+3. Reordering the players reorders the contexts (to 3e-15) and leaves every pair's term in place (to 2e-15).
+4. Four unavailable players added beside an opening's players change no context (to 9e-16).
+
+**Cost.** Each fit should take about as long as N2's (25 to 50 minutes). At most two fits run at once, and none start until the
+ensemble chart's fit (`2026-12-30_ensemble`) has finished. Nothing goes in service from this log.
+
+**Result (30 December 2026).** Fitted to 2018-19 to 2022-23 and scored on 2023-24 (2,460 games). D and A ran for about three
+hours each, not the 25 to 50 minutes expected, and both stopped at the 3,000-step limit. N2+ stopped after 2 steps: N2 had
+converged, and N2+ scores N2's 0.8584 exactly.
+
+| form | fit loss (per opening) | 2023-24 log loss | against N2+ (90% interval) | changed | unchanged | five right |
+|---|---|---|---|---|---|---|
+| N2+ | 0.9544 | 0.8584 | | −0.0122 | −0.0139 | 77.3% |
+| D, pooling | 0.9508 | 0.8503 | −0.0081 (−0.0163, +0.0004) | −0.0220 | −0.0188 | 77.4% |
+| A, attention | 0.9305 | 0.8739 | +0.0155 (+0.0030, +0.0282) | +0.0139 | −0.0170 | 77.6% |
+
+The changed and unchanged columns are against M0, as in idea 7. Neither form passes. D's interval reaches +0.0004, and A is worse than N2+.
+
+Nothing goes on to 2024-25, and nothing is kept.
+
+**What it says.**
+
+- **Attention overfits.** A lowers the loss on the fitted seasons the most (0.9305 against 0.9544), but is worse on the next season, most of all
+  where the five changed (+0.014 against M0). With one head and the network's penalty, it learns which teammates matter in the fitted seasons, and
+  that does not carry over.
+- **Pooling may help a little.** D gains 0.008, about the size of the seed noise idea 10 measured, and its interval reaches zero. Its gain is spread
+  over both kinds of opening rather than where a starter is missing.
+- **Why no more is tried here.** Who else is available may still matter, but a stronger penalty or a cut in the context would be a new form, and
+  2023-24 has now been seen for this idea. Here, as in idea 3, the other available players add little beyond what the vacancy inputs and the pairs
+  carry.
+
+## 12. A player's recent games, read in order (rule written 30 December 2026)
+
+**Why.** The chart reads a player's past through summaries: clocks that fade with time (the long and short start rates and minutes), the team's last game
+(who started it, who was promoted or pulled at the half, his minutes, his run of starts) and the season's counts of fives. The order of the games
+inside those summaries is lost. Starting 3 of the last 3 is not the same as starting 3 of the last 10 at the start of that run, and the clocks blur
+it. Here a small encoder reads each available player's last games for his team in order, and the pair network sees what it finds
+(`experiments/sequence_encoder.py`).
+
+**Inputs.** For player $j$ available in an opening of team $T$ on date $d$, and each of $T$'s last $L = 10$ games of the season before $d$,
+oldest first, $s_{j,k}$ holds five entries, read from the hub's box scores and inactive lists (`hub.roster_rows`) with the chart's availability rule
+(`games.rosters`, `dnp_reason_out`):
+
+1. on the list, 0 or 1;
+2. counted out, 0 or 1;
+3. started, 0 or 1;
+4. minutes over 48;
+5. the days from that game to $d$, as $\log(1 + \text{days}) / \log 31$.
+
+A game of $T$ before the season's tenth is missing, and is masked. A player new to $T$ has zeros for the games before he joined.
+Only games before $d$ count, never one on $d$ itself, so no result reaches its own opening or another game of the same date.
+
+**Forms.** Each gives $e_j \in \mathbb{R}^8$:
+
+- W, a window: $e_j = \tanh(U\,[s_{j,1}; \dots; s_{j,L}] + f)$, all ten games at once, a missing game as zeros with a sixth entry set to mark it missing;
+- G, in order: a GRU (Cho et al. 2014) with 8 hidden units run over $s_{j,1}, \dots, s_{j,L}$, its last state $e_j$; missing games are skipped.
+
+As in idea 11, the pair network's input gains $[e_i + e_j,\ e_i \odot e_j]$, and its weights from these 16 inputs ($P_e$) start at zero, so each form
+starts at N2 exactly. $e_j$ depends on the player and the date, not on the five, so it is computed once for each opening and the sum over every
+five stays exact. No player or team has a weight of its own.
+
+**The penalty on the new weights.** Idea 11's attention fitted its seasons best and was worse on the next one. So the penalty on the new weights
+(the encoder and $P_e$), $\lambda_e \in \{10^{-2}, 10^{-1}\}$, is chosen for each form before anything is scored on 2023-24. Each form is fitted to
+2018-19 to 2021-22 from N2's fit to those seasons (idea 9's, `n2_2022`, converged at 2,635 steps) and scored on 2022-23; it takes the
+$\lambda_e$ with the lower log loss. N2's own weights keep $\lambda = 10^{-2}$, and the linear ones the chart's ridge. Otherwise the fit is idea 11's:
+L-BFGS-B, at most 3,000 steps, from N2's fit to the same seasons, with the encoder's weights drawn with seed 0 (normal, standard deviation one over
+the square root of the inputs) and $f$ and the GRU's biases at zero. The gradient comes from PyTorch in double precision.
+
+**Rule, written down before the fits.**
+
+1. **Inner.** W and G with each $\lambda_e$, fitted to 2018-19 to 2021-22 and scored on 2022-23: each form's $\lambda_e$.
+2. **Choice.** W, G and the control N2+ (idea 11's: N2 fitted onward with no new inputs), fitted to 2018-19 to 2022-23 and scored on 2023-24.
+   A form passes if its 90% interval against N2+ (games resampled) is below zero. The chosen form is the first of W, G (the simpler first) that
+   passes and is within 0.001 of the lowest log loss of those that pass.
+3. **Confirmation.** Only then are the chosen form and N2+ fitted to 2018-19 to 2023-24 and scored once on 2024-25. The form is kept if its
+   interval against N2+ is below zero there too.
+
+Each score is also reported against N2 itself (0.8584 and 1.0768), with the openings split by whether the five changed and whether a starter of
+the last game was missing. Idea 10's seed noise (about 0.01 for one fit) is a reason to read a gain near the threshold with care. If a form is kept,
+whether it adds to the five-seed ensemble (idea 10) would need a rule of its own, and 2024-25 would have been seen again.
+
+**Checks before the fits.**
+
+1. With $P_e$ at zero, each form's loss equals N2+'s exactly.
+2. The gradient agrees with finite differences.
+3. A game on the opening's own date, or after it, never enters a sequence: on a sample of openings, the sequences are rebuilt from the box scores
+   with every game on or after $d$ removed from the hub's tables, and they are unchanged.
+4. Missing games carry nothing: changing their entries changes no $e_j$ in G, and in W they are zeros with the sixth entry set.
+
+**The checks, run 30 December 2026 before any fit** (`experiments/sequence_encoder.py seqs`, then `check`). The players' ids come from a
+walk of today's hub tables. All 16,577 openings of idea 7's walk came back with the same inputs, and 7.3% of the game slots are missing (early season).
+
+1. With $P_e$ at zero, W and G give N2+'s loss on every opening of 2023-24 exactly (largest difference 0). N2+ matches idea 7's N2 to 9.5e-7, as in
+   idea 11.
+2. On 60 mid-season openings of 2019-20 with random weights, the largest relative gradient error is 3.2e-9 (W), 1.3e-9 (G) and 3.5e-9 (N2+). Forty
+   weights were checked for W and G (twenty of them new) and twenty for N2+. A first run on the season's first 60 openings also passed (3.0e-9,
+   1.7e-9, 3.2e-9), but 94% of their games were missing, so it hardly tested the encoders.
+3. On 40 random openings, the sequences rebuilt from the hub's tables with every game on or after the opening's date removed are the same (largest
+   difference 0).
+4. In W, a missing game's entries are all zero (on the early openings, where 94% are missing). In G, marking the first four games missing and
+   changing their entries changes no $e_j$ (0).
+
+**Cost.** About 3 hours a fit, as in idea 11, two at a time: the inner fits (four) about 6 hours, the choice (three) about 3, the confirmation
+(two) about 3. Nothing goes in service from this log.
+
+**Inner and choice, run 31 December 2026.** The fits were faster than planned: 7 to 54 minutes each, all converged.
+
+1. Inner (fitted to 2018-19 to 2021-22, scored on 2022-23; N2 0.9103): W 0.9050 at $\lambda_e = 10^{-2}$ and 0.9104 at $10^{-1}$; G 0.9093 and
+   0.9077. So W takes $10^{-2}$, G $10^{-1}$.
+2. Choice (fitted to 2018-19 to 2022-23, scored on 2023-24, 2,460 openings, intervals over games):
+
+| form | log loss | five right | against N2+ (90% interval) | steps |
+|---|---|---|---|---|
+| N2+ | 0.8584 | 0.7732 | | 2 |
+| W, window | **0.8460** | 0.7764 | −0.0124 (−0.0174, −0.0075) | 1,372 |
+| G, GRU | 0.8584 | 0.7732 | 0.0000 (−0.0005, +0.0005) | 343 |
+
+Against M0 (0.8712), W is −0.0252 (−0.0381, −0.0123): −0.0283 (−0.0472, −0.0090) where the five changed (1,575 openings) and −0.0196 (−0.0333, −0.0047) where it
+did not (885). N2+ against M0 is −0.0128 overall, −0.0122 and −0.0139 in those groups. So the window's gain over N2+ is in both groups, somewhat more where the five changed.
+G barely left its start under $\lambda_e = 10^{-1}$. Only W passes, and the rule sends W to the confirmation.
+
+The scores against M0 read idea 6's file of M0's scores for each opening (`stacking_members.pkl`), which a scratch cleanup emptied on
+31 December. It was rebuilt with idea 6's own code for M0 alone. Today's walk gives the same openings, and the rebuilt M0 gives N2+ the same
+difference from M0, intervals included, as idea 11 recorded (−0.0128, −0.0252 to −0.0012). The rule itself compares only against N2+.
 
 ## Next (planned 28 December 2026)
 
@@ -428,6 +864,8 @@ Where the loss is (the chart in service, 2024-25): a starter of the last game mi
 1.77, the five unchanged 0.15. What failed before points the way: linear context terms (idea 3), the player network alone and a
 network over the whole five (idea 7) gained nothing measurable; the pair network did.
 
+**A possible input, noted 29 December 2026.** The rotation model found that 77% of exits within 30 seconds of a foul take effect in the foul's own second (87% for a foul into trouble). The every-change law's foul inputs are the bench candidates' and count every foul they committed, their exit's second included, so they miss nothing. But the law does not know why a player left: a leaver in foul trouble may be replaced like for like, a resting starter come back sooner. The leavers' fouls, counted through the change's own second, would be the input.
+
 **Catalogued for after 8 to 12** (the user, 28 December 2026), each blocked for a stated reason:
 
 - **Text from injury reports or news.** The hub has pregame lineups only from 19 December 2026 (`lineups_pregame`, live only),
@@ -435,3 +873,20 @@ network over the whole five (idea 7) gained nothing measurable; the pair network
 - **Coach-specific terms.** The hub has no usable data on past coaches. Revisit if it gains a coach for every past team-game.
 - **Per-player embeddings.** They would break the rule that no player has a weight of his own, and a new player would start
   cold. Revisit only as embeddings computed from a player's record (amortized), not free weights.
+
+**A candidate input, catalogued 30 December 2026** (the user; not blocked, to be tried under its own rule after ideas 11 and 12):
+
+- **What a team has left to play for.** The game engine's session reports that, in a team's last 7 games against its own
+  midseason (box scores 2021-22 to 2024-25), 2.1 fewer of its five best players play when it cannot reach tenth place, 1.0 fewer
+  when its top-six place is settled, and 0.3 fewer when it is still in the race. The simulated minutes, which use this chart through
+  the rotation model, keep the usual order too closely for teams out of the race (slope of played on simulated 0.70, against 0.95 in
+  the race). Its tables are in `~/Dropbox/nba_game_engine/docs/loop.md`, "What a team has left to play for".
+  - A star rested with a DNP for a reason other than the coach's decision is already out of the available set (`dnp_reason_out`), so
+    part of this reaches the chart through who can play.
+  - What could be missing is a team out of the race starting its young players over its veterans when everyone can play.
+  - The input would be the team's stakes as of the game: games left, and whether tenth place or its top-six place can still change.
+    These are counted from the hub's game results before that date, so no result reaches its own game.
+  - It would enter as a context on the starting-order inputs, for example the stakes times the long start rate and times the long
+    minutes (the chart has no input for a player's age or years in the league).
+  - The rotation model is adding the stakes to its minutes network; tell it before the chart takes them, so the two are not
+    counted twice.

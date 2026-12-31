@@ -27,7 +27,15 @@ from 22 December 2026 may walk the games with numbers of its own (``replacement.
 every DNP as available and used the numbers of ``replacement.CONSTANTS``, and its tables are written as before.
 
 A chart may also have a learned energy beside the linear one (``net.py``, ``Chart.net``): a player network added to each
-player's score and a pair network to each five's energy. Only a chart saved with one has it."""
+player's score and a pair network to each five's energy. Only a chart saved with one has it.
+
+An ensemble (``Chart.members``; ``docs/literature_ideas.md``, idea 10) is several charts with a network, fitted alike from networks
+drawn with different seeds; its chance of a five is the mean of its members' chances,
+
+    P(S | A) = (1 / K) sum over members k of P_k(S | A),
+
+and a list longer than ``MAX_ROSTER`` is cut by the members' mean score. Its file holds the members' weights in ``members`` and
+nothing at the top but what they share."""
 from __future__ import annotations
 
 import json
@@ -202,6 +210,7 @@ class Chart:
     five: np.ndarray = field(default_factory=lambda: np.zeros(0))       # the terms of the whole five (``FIVE``); none before 22 December 2026
     constants: dict = field(default_factory=lambda: dict(CONSTANTS))     # the fixed numbers it was fitted with (``replacement.CONSTANTS``)
     net: Net | None = None                      # the learned energy beside the linear one (``net.py``); none before 28 December 2026
+    members: list = field(default_factory=list)  # an ensemble's charts, whose chances it averages; its own weights are then its first member's
 
     @property
     def pair_history(self) -> bool:
@@ -215,8 +224,11 @@ class Chart:
 
     def scores(self, feats, roles, pairs, available, opponent_build=None, members=None, past=None, vacancy=None) -> np.ndarray:
         """(m,) a player's part of u for tonight's available set. ``members``, ``past``: the row's, for the earlier games like tonight's
-        and a starter's first game back. ``vacancy``: the row's ``vacancy_inputs`` with ``available``, when the caller has them."""
+        and a starter's first game back. ``vacancy``: the row's ``vacancy_inputs`` with ``available``, when the caller has them. An
+        ensemble's: (m, members), each member's."""
         v = vacancy_inputs(feats, roles, pairs, available, members, past, self.constants) if vacancy is None else vacancy; f = priority_inputs(feats)
+        if self.members:
+            return np.stack([c.scores(feats, roles, pairs, available, opponent_build, members, past, v) for c in self.members], 1)
         s = f[:, :len(self.priority)] @ self.priority + v[:, :len(self.vacancy)] @ self.vacancy
         if opponent_build is not None:
             s = s + build(roles) @ (self.opponent * (np.asarray(opponent_build) - self.opponent_mean))
@@ -232,11 +244,26 @@ class Chart:
         """(log P of every five, (C, m) the fives) among the players ``among`` (bool; default everyone). ``pair``: (m, m,
         len(PAIR_HISTORY)) from ``replacement.pair_inputs``; without it the pair's own history counts for nothing. ``five``: the row's
         ``five_context``; without it the terms of the whole five count for nothing. ``net``: the players' ``net_inputs``, which a
-        chart with a network needs, with ``pair``."""
-        ix = np.flatnonzero(np.ones(len(scores), bool) if among is None else among)
+        chart with a network needs, with ``pair``. An ensemble's ``scores`` are its members' (``scores``) and its chances their mean."""
+        scores = np.asarray(scores)
+        if self.members and (scores.ndim != 2 or scores.shape[1] != len(self.members)):
+            raise ValueError("an ensemble needs each member's scores (Chart.scores)")
+        mean = scores.mean(1) if self.members else scores
+        ix = np.flatnonzero(np.ones(len(mean), bool) if among is None else among)
         if len(ix) > MAX_ROSTER:
-            ix = np.sort(ix[np.argsort(-scores[ix])[:MAX_ROSTER]])
-        Z = fives(len(ix)); k = len(PAIR_ROLES); u = Z @ scores[ix] + competition(Z, roles[ix]) @ self.pair[:k]
+            ix = np.sort(ix[np.argsort(-mean[ix])[:MAX_ROSTER]])
+        Z = fives(len(ix))
+        if self.members:
+            lp = np.stack([c._log_probs(Z, ix, scores[:, k], roles, pair, five, net) for k, c in enumerate(self.members)])
+            lp = np.logaddexp.reduce(lp, 0) - math.log(len(self.members))
+        else:
+            lp = self._log_probs(Z, ix, scores, roles, pair, five, net)
+        full = np.zeros((len(Z), len(scores))); full[:, ix] = Z
+        return lp, full
+
+    def _log_probs(self, Z, ix, scores, roles, pair, five, net) -> np.ndarray:
+        """(C,) log P of the fives Z of the players ix, from this chart's energy alone."""
+        k = len(PAIR_ROLES); u = Z @ scores[ix] + competition(Z, roles[ix]) @ self.pair[:k]
         if pair is not None and self.pair_history:
             u = u + pair_sums(np.asarray(pair)[np.ix_(ix, ix)])[:, :len(self.pair) - k] @ self.pair[k:]
         if five is not None and len(self.five):
@@ -245,18 +272,30 @@ class Chart:
             if net is None or pair is None:
                 raise ValueError("a chart with a network needs the players' net_inputs and the pair inputs")
             u = u + pair_sums(self.net.pair(np.asarray(net)[ix], np.asarray(pair)[np.ix_(ix, ix)])[..., None])[:, 0]
-        full = np.zeros((len(Z), len(scores))); full[:, ix] = Z
-        return u - np.logaddexp.reduce(u), full
+        return u - np.logaddexp.reduce(u)
 
-    def save(self, path: Path) -> None:
-        """The weights, the chart's own numbers and its availability rule (``dnp_reason_out`` among the constants); the terms of the
-        whole five only when it has them."""
+    def priority_scores(self, feats) -> np.ndarray:
+        """(m,) the priority part of each player's score; an ensemble's, the mean of its members'."""
+        f = priority_inputs(feats)
+        return np.mean([f[:, :len(c.priority)] @ c.priority for c in self.members], 0) if self.members else f[:, :len(self.priority)] @ self.priority
+
+    def _weights(self) -> dict:
         d = dict(priority=dict(zip(PRIORITY, self.priority.tolist())), vacancy=dict(zip(VACANCY, self.vacancy.tolist())),
                  opponent=dict(zip(OPPONENT, self.opponent.tolist())), pair=dict(zip(PAIR, self.pair.tolist())))
         if len(self.five):
             d["five"] = dict(zip(FIVE, self.five.tolist()))
+        return d
+
+    def save(self, path: Path) -> None:
+        """The weights, the chart's own numbers and its availability rule (``dnp_reason_out`` among the constants); the terms of the
+        whole five only when it has them. An ensemble's: ``average`` ("chances") and its members' weights, networks and reports in
+        ``members``; the numbers, the availability rule and ``opponent_mean`` are theirs, at the top."""
+        if self.members:
+            d = dict(average="chances", members=[{**c._weights(), "net": c.net.to_dict(), "report": c.report} for c in self.members])
+        else:
+            d = self._weights()
         d.update(opponent_mean=self.opponent_mean.tolist(), constants={**self.constants, "dnp_reason_out": bool(self.dnp_reason_out)}, report=self.report)
-        if self.net is not None:
+        if self.net is not None and not self.members:
             d["net"] = self.net.to_dict()
         Path(path).write_text(json.dumps(d, indent=1))
 
@@ -267,21 +306,33 @@ class Chart:
         stop short of this code's (a leading part of them, in order): the inputs added since are then left out. The other constants
         are the chart's own; one it was saved without has the value of ``replacement.CONSTANTS``, which every chart had before it
         could have its own. ``dnp_reason_out`` may be either; a chart saved before it existed counted every DNP as available. A network
-(``net``) must have this code's inputs, and the chart beside it every input."""
-        d = json.loads(Path(path).read_text())
-        for part, names, least in (("priority", PRIORITY, len(CLOCK)), ("vacancy", VACANCY, 0), ("opponent", OPPONENT, len(OPPONENT)), ("pair", PAIR, len(PAIR_ROLES)),
-                                   ("five", FIVE, 0)):
-            have = list(d.get(part, {})) if part == "five" else list(d[part])
-            if have != names[:len(have)] or len(have) < least:
-                raise ValueError(f"{path}: {part} inputs {have} are not this code's {names}")
-        constants, rule = own_constants(path, d.get("constants", {}))
-        net = None
-        if "net" in d:
-            net = Net.from_dict(d["net"], path)
-            if [len(d[k]) for k in ("priority", "vacancy", "pair")] + [len(d.get("five", {}))] != [len(PRIORITY), len(VACANCY), len(PAIR), len(FIVE)]:
-                raise ValueError(f"{path}: a network beside a chart without every input")
-        return Chart(*(np.array(list(d[k].values())) for k in ("priority", "vacancy", "opponent", "pair")), np.array(d["opponent_mean"]), d.get("report", {}), rule,
-                     np.array(list(d.get("five", {}).values()), dtype=np.float64), constants, net)
+(``net``) must have this code's inputs, and the chart beside it every input. An ensemble (``members``) must average chances, and
+each member have a network and every input."""
+        d = json.loads(Path(path).read_text()); constants, rule = own_constants(path, d.get("constants", {}))
+
+        def one(w: dict, report: dict) -> Chart:
+            for part, names, least in (("priority", PRIORITY, len(CLOCK)), ("vacancy", VACANCY, 0), ("opponent", OPPONENT, len(OPPONENT)), ("pair", PAIR, len(PAIR_ROLES)),
+                                       ("five", FIVE, 0)):
+                have = list(w.get(part, {})) if part == "five" else list(w[part])
+                if have != names[:len(have)] or len(have) < least:
+                    raise ValueError(f"{path}: {part} inputs {have} are not this code's {names}")
+            net = None
+            if "net" in w:
+                net = Net.from_dict(w["net"], path)
+                if [len(w[k]) for k in ("priority", "vacancy", "pair")] + [len(w.get("five", {}))] != [len(PRIORITY), len(VACANCY), len(PAIR), len(FIVE)]:
+                    raise ValueError(f"{path}: a network beside a chart without every input")
+            return Chart(*(np.array(list(w[k].values())) for k in ("priority", "vacancy", "opponent", "pair")), np.array(d["opponent_mean"]), report, rule,
+                         np.array(list(w.get("five", {}).values()), dtype=np.float64), constants, net)
+
+        if "members" not in d:
+            return one(d, d.get("report", {}))
+        if d.get("average") != "chances" or not d["members"] or any(k in d for k in ("priority", "net")):
+            raise ValueError(f"{path}: an ensemble averages the chances of its members, and has no weights of its own")
+        members = [one(w, w.get("report", {})) for w in d["members"]]
+        if any(c.net is None for c in members):
+            raise ValueError(f"{path}: every member of an ensemble has a network")
+        first = members[0]
+        return Chart(first.priority, first.vacancy, first.opponent, first.pair, first.opponent_mean, d.get("report", {}), rule, first.five, constants, first.net, members)
 
 
 @dataclass
@@ -357,13 +408,17 @@ def fit(ops: list[Opening], vacancy: list[str] | None = None, ridge: float = RID
 def score(chart: Chart, ops: list[Opening]) -> dict[str, np.ndarray]:
     """Per opening: log loss, whether the most likely five is right, and starters of it that are right."""
     loss, exact, hit = [], [], []
-    for o in ops:
-        s = o.prior[:, :len(chart.priority)] @ chart.priority + o.vacancy[:, :len(chart.vacancy)] @ chart.vacancy
+
+    def player_scores(c: Chart, o: Opening, x) -> np.ndarray:
+        if c.members:
+            return np.stack([player_scores(m, o, x) for m in c.members], 1)
+        s = o.prior[:, :len(c.priority)] @ c.priority + o.vacancy[:, :len(c.vacancy)] @ c.vacancy
         if o.opponent_build is not None:
-            s = s + build(o.roles) @ (chart.opponent * (o.opponent_build - chart.opponent_mean))
-        x = None if chart.net is None else np.concatenate([o.prior, o.vacancy, o.roles], 1)
-        if x is not None:
-            s = s + chart.net.player(x)
+            s = s + build(o.roles) @ (c.opponent * (o.opponent_build - c.opponent_mean))
+        return s if x is None else s + c.net.player(x)
+
+    for o in ops:
+        x = None if chart.net is None else np.concatenate([o.prior, o.vacancy, o.roles], 1); s = player_scores(chart, o, x)
         lp, Z = chart.log_probs(s, o.roles, pair=o.pair, five=o.five, net=x); y = int(np.flatnonzero((Z == o.started).all(1))[0]); k = int(np.argmax(lp))
         loss.append(-lp[y]); exact.append(k == y); hit.append(Z[k] @ o.started)
     return dict(loss=np.array(loss), exact=np.array(exact, float), hit=np.array(hit))

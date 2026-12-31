@@ -43,12 +43,12 @@ play` 1.194: most of the fall is measurement, as the labels were wrong.
 
 The nightly update takes one to two and a half minutes and writes `history`, `history_pairs`, `current`, `replacements` and the
 entry law's three tables to the hub's handoff folder, about 187 MB a build. `scripts/state_history.py`, run when asked, writes
-`current` and `replacements` as they stood before every past game (`nba_depth_chart_state`, 2024-25 first).
+`current` and `replacements` as they stood before every past game (`nba_depth_chart_state`, 2024-25 first; `--postseason` adds the play-in and playoffs).
 
 The entry law (`entry.py`, `2026-12-23_entry`, in service since 23 December 2026) says who comes in when starters leave the court.
 On 2024-25 its log loss is 0.945 against 1.237 for the fill rates alone (−0.292, 90% interval −0.303 to −0.280). `entries` holds
 its chances before each team's next game, and `history_replacements` and `history_own` its scores before every played game.
-The every-change law (`change.py`, `2026-12-26_starter_copy`, in service since 29 December 2026) covers every change, with game state,
+The every-change law (`change.py`, `2026-12-29_change_net` with networks, in service since 30 December 2026) covers every change, with game state,
 fouls, the score, pairs who come in together and a starter's own weights (`docs/single_entry_law_plan.md`); builds carry its scores.
 ## Known gaps
 
@@ -60,7 +60,7 @@ fouls, the score, pairs who come in together and a starter's own weights (`docs/
 - A player who changes teams stays on the old team's list until the new team lists them for a game.
 - Availability is what the box score and the inactive list say afterwards. The charts fitted before 21 December 2026 count a DNP for an
   injury as available. Tonight's availability is the reader's to supply.
-- Regular season only, from 2018-19. Games of 2025-26 and later are forecast but have not been scored.
+- Fitted and scored on the regular season, from 2018-19; past states of 2024-25 also cover its play-in and playoffs. 2025-26 on is not scored.
 
 ## Documents
 

@@ -23,10 +23,12 @@ IN_SERVICE = ARTIFACTS / "IN_SERVICE.json"
 @dataclass
 class Inputs:
     games: pd.DataFrame; box: pd.DataFrame; inactives: pd.DataFrame; seasons: pd.DataFrame; directory: pd.DataFrame
+    postseason: tuple = ()                      # the seasons (end years) whose play-in and playoff games are read too
 
     @staticmethod
-    def read(before: str) -> "Inputs":
-        return Inputs(hub.games(before), *hub.roster_rows(before), *hub.listings())
+    def read(before: str, postseason=()) -> "Inputs":
+        """The hub's games before a date: the regular season's, and the play-in and playoff games of the seasons ``postseason`` names."""
+        return Inputs(hub.games(before, postseason), *hub.roster_rows(before, postseason), *hub.listings(), tuple(postseason))
 
     def described(self) -> list[dict]:
         """Name, size and hash of everything read, for provenance."""
@@ -48,16 +50,17 @@ class Inputs:
         return [e for r, g in walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h, with_games=True)
                 for e in game_events(r, g, constants, left_out)]
 
-    def changes(self, dnp_reason_out: bool, constants: dict, left_out: Counter | None = None) -> list:
+    def changes(self, dnp_reason_out: bool, constants: dict, left_out: Counter | None = None, net: bool = False) -> list:
         """The every-change law's events of every played game (``change.game_events``), with the fouls of ``hub.actions`` and the
-        score of ``hub.scores``."""
+        score of ``hub.scores``; ``net``: with the chart inputs the networks of ``change_net`` read."""
         from nba_depth_chart import change
         seasons = sorted(self.games.season.unique().tolist()); fouls, ejected, scores = {}, {}, {}
         for s in seasons:
-            f, e = change.fouls(hub.actions(int(s))); fouls.update(f); ejected.update(e); scores.update(change.margins(hub.scores(int(s))))
+            post = int(s) in self.postseason
+            f, e = change.fouls(hub.actions(int(s), postseason=post)); fouls.update(f); ejected.update(e); scores.update(change.margins(hub.scores(int(s), post)))
         h = History(Listings(self.seasons, self.directory), constants)
         return [e for r, g in walk(load_games(self.games, rosters(self.box, self.inactives, dnp_reason_out), hub.stints), h, with_games=True)
-                for e in change.game_events(r, g, constants, fouls, ejected, scores, left_out)]
+                for e in change.game_events(r, g, constants, fouls, ejected, scores, left_out, net)]
 
     def described_actions(self) -> list[dict]:
         """The play-by-play files ``changes`` reads, for provenance."""

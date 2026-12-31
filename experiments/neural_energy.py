@@ -188,12 +188,12 @@ def order(ops):
     return [q for n in sorted(by) for q in by[n]]
 
 
-def fit_form(name, lam, cut):
+def fit_form(name, lam, cut, seed=0):
     d = pickle.loads((OUT / "ops.pkl").read_bytes()); ops, k = d["ops"], d["constants"]
     tr = [o for o in ops if o.season <= cut]; te = [o for o in ops if o.season == cut + 1]
     m0 = pickle.loads((OUT / f"m0_{cut}.pkl").read_bytes()); log(name, lam, cut, "M0", m0.report)
     mean = m0.opponent_mean; Dtr = Data(tr, mean); Dte = Data(te, mean, Dtr.mu, Dtr.sd); sh = shapes(FORMS[name], Dtr.d, Dtr.k, Dtr.p)
-    theta = init(sh); t = unpack(theta, sh)
+    theta = init(sh, seed); t = unpack(theta, sh)
     t["wl"][:] = np.r_[m0.priority, m0.vacancy, m0.opponent]; t["wc"][:] = np.r_[m0.pair, m0.five]
     l0, _ = losses(theta, Dte, sh); qte = order(te); base = np.empty(len(te)); base[qte] = l0
     log(name, "M0 as the start: next season", round(float(base.mean()), 4))
