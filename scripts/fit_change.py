@@ -5,7 +5,7 @@ The events are counted by the walk of the chart named (default: the chart in ser
 available, and the personal fouls and the score of the hub's play-by-play. Fitted twice: to 2018-19 .. 2022-23 and scored on 2023-24, where the
 form was chosen; and to 2018-19 .. 2023-24 and scored on 2024-25, the confirmation. The second fit is the one stored, with a parity
 file: changes of 2024-25 with each bench player's inputs and chance and the pair inputs, for a reader to recompute. Later seasons are not read. A version
-is never overwritten; no script puts one in service yet (its pregame tables must first be agreed and declared with the hub).
+is never overwritten; `scripts/promote.py --change` puts one in service, beside an entry law (tell the hub and the rotation model first).
 --against: a stored version (fitted to the same seasons) scored on the same changes of 2024-25, and the difference per change, with a
 90% interval from resampling games, overall and by who left.
 --net: with the networks of ``change_net`` beside the linear score (docs/literature_ideas.md, idea 8, C3), each fitted from the linear

@@ -2,7 +2,8 @@
 parameter at full precision.
 
 Everything in it is read from this repository: ``artifacts/IN_SERVICE.json`` and the version's ``chart.json`` and ``provenance.json``,
-and those of the entry law in service, if any. Nothing is read from the hub. ``scripts/promote.py`` writes it again whenever the chart in service changes; ``scripts/describe.py``
+and those of the entry law in service, if any. An ensemble (``chart.Chart.members``) is described member by member: its law, what the
+members share, and each member's weights and fits; a network that reads the window (``history.window``), with the window's weights. Nothing is read from the hub. ``scripts/promote.py`` writes it again whenever the chart in service changes; ``scripts/describe.py``
 writes it on demand."""
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nba_depth_chart import chart as C
+from nba_depth_chart.history import WINDOW_DAYS
 from nba_depth_chart.provenance import REPO
 from nba_depth_chart.replacement import CONSTANTS, FIXED
 
@@ -267,22 +269,43 @@ def _form(d: dict) -> str:
 
 
 def _net_count(net: dict) -> int:
+    """The weights of the player and the pair network, without a window's."""
     return sum(len(sum(v, [])) if v and isinstance(v[0], list) else len(v) for part in ("player", "pair") for v in net[part].values())
+
+
+def _window_count(net: dict) -> int:
+    """The weights of the window's layer and of its way into the pair network; 0 for a network that reads no window."""
+    w = net.get("window")
+    return sum(len(sum(v, [])) if v and isinstance(v[0], list) else len(v) for v in (w["U"], w["f"], w["Pe"])) if w else 0
+
+
+def _chain(report: dict) -> list[dict]:
+    """A fit's report, then those of the fits it started from (``start``), the first fit last."""
+    out = [report]
+    while isinstance(out[-1].get("start"), dict):
+        out.append(out[-1]["start"])
+    return out
 
 
 ROLE_INPUTS = {"PG": "1 if he is listed as a point guard", "SG": "1 if listed as a shooting guard", "SF": "1 if listed as a small forward",
                "PF": "1 if listed as a power forward", "C": "1 if listed as a center", "height": "height, scaled"}
 
 
-def _networks(net: dict) -> list[str]:
-    """The networks' weights and scaling, every number to the last digit."""
+def _scaling(net: dict) -> list[str]:
+    """The table of the networks' scaling numbers."""
+    return (["| | input | meaning | mean | scale |", "|---:|---|---|---|---|"]
+            + [f"| {k + 1} | `{x}` | {INPUTS.get(x, ROLE_INPUTS.get(x, ''))} | `{exact(m)}` | `{exact(sc)}` |"
+               for k, (x, m, sc) in enumerate(zip(net["inputs"], net["mean"], net["scale"]))] + [""])
+
+
+def _networks(net: dict, level: int = 3, where: str = "net", scaling: bool = True) -> list[str]:
+    """The networks' weights and scaling, every number to the last digit. ``level``: of its heading; ``where``: the key of ``chart.json``
+    that holds them; ``scaling``: with the table of scaling numbers (an ensemble's members share one, given once)."""
     W, P = net["player"]["W"], net["pair"]["P"]; line = lambda v: " ".join(exact(x) for x in v)                  # noqa: E731
-    out = [f"### Networks ({_net_count(net):,})", "",
-           "In `chart.json` under `net`; the symbols are those of \"What it computes\". The scaling of $\\mathbf r_j$: `mean` is $\\boldsymbol\\mu_r$ and "
-           "`scale` is $\\boldsymbol\\sigma_r$:", "",
-           "| | input | meaning | mean | scale |", "|---:|---|---|---|---|"]
-    out += [f"| {k + 1} | `{x}` | {INPUTS.get(x, ROLE_INPUTS.get(x, ''))} | `{exact(m)}` | `{exact(sc)}` |"
-            for k, (x, m, sc) in enumerate(zip(net["inputs"], net["mean"], net["scale"]))] + [""]
+    out = [f"{'#' * level} Networks ({_net_count(net) + _window_count(net):,})", "",
+           f"In `chart.json` under `{where}`; the symbols are those of \"What it computes\"."
+           + (" The scaling of $\\mathbf r_j$: `mean` is $\\boldsymbol\\mu_r$ and `scale` is $\\boldsymbol\\sigma_r$:" if scaling else ""), ""]
+    out += _scaling(net) if scaling else []
     top = max(abs(x) for x in net["player"]["a"]); part = top * len(net["player"]["a"])
     out += [f"The penalty has taken the player network's output weights $\\mathbf a^{{(1)}}$ to at most {top:.1g} in size, so its part of a player's score is under "
             f"{part:.1g}: it adds nothing, and the gain over the linear chart is the pair network's.", ""] if part < 1e-6 else []
@@ -295,7 +318,45 @@ def _networks(net: dict) -> list[str]:
     out += [f"**Pair network** ({len(P)} inputs: the sum and the product of the two players' scaled inputs, then the pair's history; {len(P[0])} hidden "
             "units). `pair.P` is $\\mathbf W^{(2)\\top}$, a row for each input; then `pair.e` $= \\mathbf b^{(2)}$ and `pair.c` $= \\mathbf a^{(2)}$:", "", "```text"]
     out += [f"{r:<34} {line(v)}" for r, v in zip(names, P)] + [f"{'e':<34} {line(net['pair']['e'])}", f"{'c':<34} {line(net['pair']['c'])}", "```", ""]
+    w = net.get("window")
+    if w:
+        U, Pe = w["U"], w["Pe"]; h = len(w["f"]); rows = [f"{e}_{k + 1}" for k in range(w["games"]) for e in w["entries"]]; assert len(rows) == len(U)
+        out += [f"**The window's layer** ({len(U)} inputs: for each of the team's last {w['games']} games, game 1 the oldest, "
+                + ", ".join(f"`{e}`" for e in w["entries"]) + f"; {h} hidden units). `window.U` is $\\mathbf U^\\top$: a row for each entry of $\\mathbf s_j$ and a "
+                "number for each hidden unit. Then `window.f` $= \\mathbf f$:", "", "```text"]
+        out += [f"{r:<34} {line(v)}" for r, v in zip(rows, U)] + [f"{'f':<34} {line(w['f'])}", "```", ""]
+        names = [f"sum g{k + 1}" for k in range(h)] + [f"product g{k + 1}" for k in range(h)]; assert len(names) == len(Pe)
+        out += [f"`window.Pe` is $\\mathbf W^{{(e)\\top}}$: a row for each of its {len(Pe)} inputs (the sums $\\mathbf g_i + \\mathbf g_j$, then the products "
+                "$\\mathbf g_i \\odot \\mathbf g_j$) and a number for each hidden unit of the pair network:", "", "```text"]
+        out += [f"{r:<34} {line(v)}" for r, v in zip(names, Pe)] + ["```", ""]
     return out
+
+
+def _blocks(one: dict, numbers: dict, level: int = 3, opponent_mean: list | None = None) -> list[str]:
+    """The linear weights of a chart, or of one member of an ensemble, block by block; with δ̄ after the opponent's block when given."""
+    out = []
+    for block, title, names in BLOCKS:
+        have = one.get(block, {}); assert list(have) == names[:len(have)], f"{block}: {list(have)}"
+        if block == "five" and not have:
+            continue
+        out += [f"{'#' * level} {title} ({len(have)})", "", "| | name in chart.json | input | weight | exact |", "|---:|---|---|---:|---|"]
+        out += [f"| {k + 1} | `{n}` | {INPUTS.get(n, '').format(**numbers)} | {v:+.3f} | `{exact(v)}` |" for k, (n, v) in enumerate(have.items())] + [""]
+        if block == "opponent" and opponent_mean is not None:
+            out += _opponent_mean(opponent_mean)
+    return out
+
+
+def _opponent_mean(values: list) -> list[str]:
+    return (["δ̄ (`opponent_mean`):", "", "| | of | value | exact |", "|---:|---|---:|---|"]
+            + [f"| {k + 1} | {n} | {v:.4f} | `{exact(v)}` |" for k, (n, v) in enumerate(zip(["guards", "bigs", "height"], values))] + [""])
+
+
+def _fit_cells(r: dict) -> str:
+    """Three cells of the members' table for one fit's report: its steps, whether it converged, its penalised loss per opening."""
+    if "steps" not in r or "mean_loss" not in r:
+        return " | | "
+    how = "yes" if r.get("converged") else "no: stopped at the limit of steps" if r["steps"] == r.get("maxiter") else "no"
+    return f"{r['steps']:,} | {how} | {r['mean_loss']:.7f}"
 
 
 def _numbers(d: dict) -> dict:
@@ -319,8 +380,14 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
     """The Markdown of the document, for the version in service or the one named."""
     service = json.loads((artifacts / "IN_SERVICE.json").read_text()); version = version or service["version"]; here = artifacts / "chart" / version
     d = json.loads((here / "chart.json").read_text()); p = json.loads((here / "provenance.json").read_text()); s = p.get("settings", {})
-    n_weights = sum(len(d.get(b, {})) for b, _, _ in BLOCKS); fitted = s.get("fitted_to", "?"); last = int(re.findall(r"\d{4}-(\d{2})", fitted)[-1]) + 2000 if fitted != "?" else None
-    net = d.get("net"); lin = s.get("start", s) if net else s                  # with networks, the linear fit they start from
+    members = d.get("members") or []; K = len(members); one = members[0] if members else d            # an ensemble's members have one form: the first stands for it
+    n_weights = sum(len(one.get(b, {})) for b, _, _ in BLOCKS); fitted = s.get("fitted_to", "?"); last = int(re.findall(r"\d{4}-(\d{2})", fitted)[-1]) + 2000 if fitted != "?" else None
+    net = one.get("net"); win = (net or {}).get("window"); lin = s.get("start", s) if net else s                  # with networks, the linear fit they start from
+    fits = [_chain(m.get("report", {})) for m in members]                      # each member's fits, the last one first: (the window's,) the networks', the linear chart's
+    if members:
+        lin = fits[0][-1] if len(fits[0]) > 1 else {}
+    of_net = [f[-2] if len(f) > 1 else {} for f in fits]; of_win = [f[0] if win and len(f) > 2 else {} for f in fits]
+    seeds = s.get("seeds") or d.get("report", {}).get("seeds") or list(range(K))
     numbers = _numbers(d); solver = {**C.SOLVER_OPTIONS, "maxiter": lin.get("maxiter", C.SOLVER_OPTIONS["maxiter"])}
     live = version == service["version"]; code = p.get("code", {}); env = p.get("environment", {})
     out = ["# The production model", "",
@@ -341,11 +408,15 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
     if live and earlier:
         out += ["Charts in service before it:", "", "| version | in service from | reason |", "|---|---|---|"]
         out += [f"| `{h['version']}` | {_when(h['promoted_at'])} | {h.get('reason', '')} |" for h in earlier] + [""]
-    sizes = {b: len(d.get(b, {})) for b, _, _ in BLOCKS}
-    out += ["## What it computes", "",
-            "For a team's available players $A$ and its opponent $O$, every five $S \\subseteq A$ starts with probability", "",
-            "```math", r"\begin{aligned}", (r"P(S \mid A, O) &= \frac{\exp\bigl(u(S) + \nu(S)\bigr)}{\sum_{B \subseteq A,\ |B| = 5} \exp\bigl(u(B) + \nu(B)\bigr)} \\" if net else
-                                       r"P(S \mid A, O) &= \frac{\exp u(S)}{\sum_{B \subseteq A,\ |B| = 5} \exp u(B)} \\"),
+    sizes = {b: len(one.get(b, {})) for b, _, _ in BLOCKS}; law = r"P_k(S \mid A, O)" if members else r"P(S \mid A, O)"
+    out += ["## What it computes", ""]
+    out += [f"The chart is an ensemble of {K} members. Each member is a law of its own, of one form with its own weights, and the chart's probability of a five is "
+            "the mean of theirs:", "", "```math", rf"P(S \mid A, O) = \frac{{1}}{{{K}}} \sum_{{k=1}}^{{{K}}} P_k(S \mid A, O)", "```", "",
+            "A player's chance to start is then the mean of his chances under the members. In member $k$'s law, for a team's available players $A$ and its "
+            "opponent $O$, every five $S \\subseteq A$ starts with probability", ""] if members else [
+            "For a team's available players $A$ and its opponent $O$, every five $S \\subseteq A$ starts with probability", ""]
+    out += ["```math", r"\begin{aligned}", (law + r" &= \frac{\exp\bigl(u(S) + \nu(S)\bigr)}{\sum_{B \subseteq A,\ |B| = 5} \exp\bigl(u(B) + \nu(B)\bigr)} \\" if net else
+                                       law + r" &= \frac{\exp u(S)}{\sum_{B \subseteq A,\ |B| = 5} \exp u(B)} \\"),
             r"u(S) &= \sum_{i \in S} \bigl[\theta_i + v_i(A) + m_i(O)\bigr] + \sum_{i < j \in S} \phi_{ij}" + (r" + \psi(S)" if sizes["five"] else "")
             + (r" \\" if net else ""),
             *([r"\nu(S) &= \textstyle\sum_{j \in S} \nu_1(j) + \sum_{i < j \in S} \nu_2(i, j)"] if net else []),
@@ -357,7 +428,9 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
     out += [r"\psi(S) &= \textstyle\sum_k w^{\text{five}}_k\, f_k(S) && \text{" + f"{sizes['five']}" + r" inputs}" + (r" \\" if net else "")] if sizes["five"] else []
     out += [r"\nu_1(j) &= \mathbf a^{(1)\top} \tanh\bigl(\mathbf W^{(1)} \tilde{\mathbf r}_j + \mathbf b^{(1)}\bigr) && \text{the player network} \\",
             r"\nu_2(i, j) &= \mathbf a^{(2)\top} \tanh\bigl(\mathbf W^{(2)} [\,\tilde{\mathbf r}_i + \tilde{\mathbf r}_j;\ \tilde{\mathbf r}_i \odot \tilde{\mathbf r}_j;\ "
-            r"c^{\mathrm H}_{ij}\,] + \mathbf b^{(2)}\bigr) && \text{the pair network}"] if net else []
+            r"c^{\mathrm H}_{ij}\,]" + (r" + \mathbf W^{(e)} [\,\mathbf g_i + \mathbf g_j;\ \mathbf g_i \odot \mathbf g_j\,]" if win else "")
+            + r" + \mathbf b^{(2)}\bigr) && \text{the pair network}" + (r" \\" if win else ""),
+            *([r"\mathbf g_j &= \tanh\bigl(\mathbf U\, \mathbf s_j + \mathbf f\bigr) && \text{the window's layer}"] if win else [])] if net else []
     out += [r"\end{aligned}", "```"]
     out += ["", "Every five is counted, so none is approximated away, and a five with an unavailable player has probability zero. A player's chance to "
             "start is the sum of the probabilities of the fives that hold him; the chances of the available players add up to five. Only "
@@ -380,7 +453,16 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
                 "multiply and divide entry by entry; $\\tanh$ acts on each entry.",
                 f"- The weights, (1) for the player network and (2) for the pair network: $\\mathbf W^{{(1)}}$ is {h1} × {n} and $\\mathbf b^{{(1)}}, \\mathbf a^{{(1)}}$ "
                 f"have {h1} entries ({h1} hidden units); $\\mathbf W^{{(2)}}$ is {h2} × {2 * n + nq} and $\\mathbf b^{{(2)}}, \\mathbf a^{{(2)}}$ have {h2}. "
-                "The bold $\\mathbf b$ are not the builds $b_i$.", "",
+                "The bold $\\mathbf b$ are not the builds $b_i$.",
+                *([f"- $\\mathbf s_j$: player $j$'s window, {len(win['U'])} numbers, not scaled. For each of the team's last {win['games']} games of the season before "
+                   "tonight's, the oldest first: whether the box score or the inactive list of that game names him (`on_list`), whether it counts him out (`out`), "
+                   "whether the box score marks him a starter (`started`), his minutes over 48 (`minutes_48`), "
+                   f"$\\log(1 + \\text{{days from that game to tonight's}}) / \\log {WINDOW_DAYS:g}$ (`days`), and 1 for a slot the season has no game for "
+                   "(`missing`; the slot's other entries are then 0). It is counted from the box score and the inactive list (`history.window`) and does not "
+                   "depend on who is available tonight.",
+                   f"- $\\mathbf g_j = \\tanh(\\mathbf U \\mathbf s_j + \\mathbf f)$: the window's layer, {len(win['f'])} numbers a player, which the pair network's "
+                   f"units read by sum and product beside $\\tilde{{\\mathbf r}}$. $\\mathbf U$ is {len(win['f'])} × {len(win['U'])}, $\\mathbf f$ has {len(win['f'])} "
+                   f"entries and $\\mathbf W^{{(e)}}$ is {h2} × {len(win['Pe'])}. $\\nu_1$ does not read the window."] if win else []), "",
                 "$\\nu_2$ is symmetric in $i$ and $j$; no player, pair or team has a weight of its own. $\\nu_1(j)$ is added to player $j$'s own term, so it "
                 "also counts in the cut of a long list below; $\\nu_2$ is added to each five's energy.", ""]
     graph = ("who has come in for whom during games and who started more often when another was out"
@@ -409,35 +491,69 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
                "by the mean and standard deviation of the fitted openings' available players (not iterated). The solver stops at "
                f"{s.get('maxiter', '?'):,} steps, the form chosen and confirmed: {'it converged' if s.get('converged') else 'it had not converged there'}, "
                f"after {s.get('steps', '?'):,} steps, at a penalised loss per opening of {s.get('mean_loss', float('nan')):.7f}. Chosen and confirmed as in "
-               "`docs/literature_ideas.md`, idea 7."] if net else []),
+               "`docs/literature_ideas.md`, idea 7."] if net and not members else []),
+            *([f"**Networks, {K} times.** From that chart, {K} fits of its linear weights and the networks' {_net_count(net):,} weights at once, by the same exact "
+               "likelihood (`net.fit`). The fits are alike but for the seed (" + ", ".join(str(x) for x in seeds) + ") that draws the entries of "
+               "$\\mathbf W^{(1)}, \\mathbf W^{(2)}$ from normals of mean zero and standard deviation one over the square root of the number of inputs. "
+               "$\\mathbf a^{(1)}, \\mathbf a^{(2)}, \\mathbf b^{(1)}, \\mathbf b^{(2)}$ start at zero, so $\\nu = 0$ and every fit starts at the chart above. The "
+               "objective adds $(\\lambda_\\nu/2)\\|\\vartheta\\|^2$ over the networks' weights $\\vartheta$, "
+               f"$\\lambda_\\nu$ = {of_net[0].get('penalty', s.get('net', {}).get('penalty', '?'))}, to that of step 2. The inputs are scaled by the mean and "
+               "standard deviation of the fitted openings' available players (not iterated). The solver stops at "
+               f"{of_net[0].get('maxiter', s.get('net', {}).get('steps', '?')):,} steps; each fit's steps and loss are in the table after this list. Chosen and "
+               "confirmed as in `docs/literature_ideas.md`, ideas 7 and 10."] if members else []),
+            *([f"**The window.** From each of those fits, all its weights and the window's {_window_count(net):,} at once, by the same likelihood "
+               "(`net.fit_window`). $\\mathbf W^{(e)}$ and $\\mathbf f$ start at zero, so each fit starts at the law it comes from, and the entries of $\\mathbf U$ "
+               "are drawn with the member's seed from a normal of mean zero and standard deviation one over the square root of the window's length. The objective "
+               "adds $(\\lambda_e/2)\\|\\vartheta_e\\|^2$ over the window's weights $\\vartheta_e$, "
+               f"$\\lambda_e$ = {of_win[0].get('window_penalty', s.get('net', {}).get('window_penalty', '?'))}. The solver stops at "
+               f"{of_win[0].get('maxiter', s.get('net', {}).get('steps', '?')):,} steps (the table after this list). Chosen and confirmed as in "
+               "`docs/literature_ideas.md`, ideas 12 and 12b."] if members and win else []),
             "4. **Not iterated.** δ̄ (`opponent_mean`) is the mean over the fitted openings of a team's own projected build: guards, bigs and height of its "
             "available players, weighted by their long start rates. It centres the opponent term and is not penalised.",
             f"5. **Scored** once on the openings of {last}-{(last + 1) % 100:02d} (below). Later seasons are forecast and not scored." if last else "5. **Scored**: below.",
-            "6. **Reproduce.** The fit is deterministic: on 20 December 2026, refitting the forms of the stored charts of 19 and 20 December returned their "
-            "weights exactly. With this repository's code:", ""]
+            ("6. **Reproduce.** With this repository's code, on the hub's tables as they were when it was fitted (their hashes are in the version's "
+             "`provenance.json`; a later rebuild of the hub's files can change the openings):" if members else
+             "6. **Reproduce.** The fit is deterministic: on 20 December 2026, refitting the forms of the stored charts of 19 and 20 December returned their "
+             "weights exactly. With this repository's code:"), ""]
     at = out.index("## How it was trained") + 2; out[at:-1] = [f"{k + 1}. {re.sub(r'^[0-9]+[.] ', '', x)}" for k, x in enumerate(out[at:-1])]
-    out += _reproduce(d, version, last, solver["maxiter"]) + [""]
+    if members:
+        first = s.get("start_version")
+        out += ["```sh", f"python scripts/fit.py <new version> --form {'window_ensemble' if win else 'ensemble'}" + (f" --start {first}" if win and first else ""), "```", ""]
+        out += [f"`{first}` is the stored ensemble whose members the window's fits start from (`--form ensemble`); without `--start` the ensemble is fitted first.", ""
+                ] if win and first else []
+        table = ["### The members' fits", "", "Each fit's steps, whether the solver reported convergence, and its penalised loss per opening at the end. `members[k]` is "
+                "the member's place in `chart.json`.", "",
+                "| member | seed | networks: steps | converged | loss |" + (" window: steps | converged | loss |" if win else ""), "|---|---:|---:|---|---:|" + ("---:|---|---:|" if win else "")]
+        table += [f"| `members[{k}]` | {seeds[k] if k < len(seeds) else ''} | {_fit_cells(of_net[k])} |" + (f" {_fit_cells(of_win[k])} |" if win else "") for k in range(K)] + [""]
+    else:
+        out += _reproduce(d, version, last, solver["maxiter"]) + [""]; table = []
     out += [f"`scripts/fit.py <new version>` does the same for the full form of the code ({len(C.PRIORITY)} priority, {len(C.VACANCY)} vacancy, {len(C.PAIR)} "
-            f"pair and {len(C.FIVE)} five inputs, with the numbers chosen on 22 December 2026), `--form pair_net` for it with the networks, and `--form recent_play`, `--form depth_edge` or `--plain` "
+            f"pair and {len(C.FIVE)} five inputs, with the numbers chosen on 22 December 2026), `--form pair_net` for it with the networks, `--form ensemble` and "
+            "`--form window_ensemble` for five such fits averaged, without and with the window, and `--form recent_play`, `--form depth_edge` or `--plain` "
             "for the earlier forms; it scores the chart and stores it as a new version. "
-            "`scripts/promote.py` puts a version in service, only when the user decides.", "",
-            "## Learned parameters", "",
-            (f"{n_weights} linear weights, the networks' {_net_count(net):,} weights, the {len(d['opponent_mean'])} numbers of δ̄ and the networks' "
-             f"{2 * len(net['inputs'])} scaling numbers: {n_weights + _net_count(net) + len(d['opponent_mean']) + 2 * len(net['inputs']):,} numbers learned from "
-             "the data. A linear weight " if net else
-             f"{n_weights} weights and the {len(d['opponent_mean'])} numbers of δ̄: {n_weights + len(d['opponent_mean'])} numbers learned from the data. A weight ")
-            + "multiplies its input in the law above. The inputs overlap, so a weight is the effect of its input with the others held fixed. 'Exact' is the "
-            "value stored in `chart.json`, to the last digit.", ""]
-    for block, title, names in BLOCKS:
-        have = d.get(block, {}); assert list(have) == names[:len(have)], f"{block}: {list(have)}"
-        if block == "five" and not have:
-            continue
-        out += [f"### {title} ({len(have)})", "", "| | name in chart.json | input | weight | exact |", "|---:|---|---|---:|---|"]
-        out += [f"| {k + 1} | `{n}` | {INPUTS.get(n, '').format(**numbers)} | {v:+.3f} | `{exact(v)}` |" for k, (n, v) in enumerate(have.items())] + [""]
-        if block == "opponent":
-            out += ["δ̄ (`opponent_mean`):", "", "| | of | value | exact |", "|---:|---|---:|---|"]
-            out += [f"| {k + 1} | {n} | {v:.4f} | `{exact(v)}` |" for k, (n, v) in enumerate(zip(["guards", "bigs", "height"], d["opponent_mean"]))] + [""]
-    out += _networks(net) if net else []
+            "`scripts/promote.py` puts a version in service, only when the user decides.", "", *table,
+            "## Learned parameters", ""]
+    tail = ("multiplies its input in the law above. The inputs overlap, so a weight is the effect of its input with the others held fixed. 'Exact' is the "
+            "value stored in `chart.json`, to the last digit.")
+    if members:
+        per = n_weights + _net_count(net) + _window_count(net); same = all(m["net"]["mean"] == net["mean"] and m["net"]["scale"] == net["scale"] for m in members)
+        shared = len(d["opponent_mean"]) + 2 * len(net["inputs"]) * (1 if same else K)
+        out += [f"Each of the {K} members has {n_weights} linear weights and {_net_count(net) + _window_count(net):,} network weights"
+                + (f" ({_window_count(net):,} of them the window's)" if win else "") + f": {per:,} a member, {K * per:,} in all. With the {len(d['opponent_mean'])} numbers "
+                f"of δ̄ and the networks' {2 * len(net['inputs'])} scaling numbers" + (", which the members share" if same else " a member")
+                + f", {K * per + shared:,} numbers are learned from the data. A linear weight " + tail, "",
+                "### Shared by the members", ""] + _opponent_mean(d["opponent_mean"])
+        out += ["The scaling of $\\mathbf r_j$ in every member's networks (`members[k].net`: `mean` is $\\boldsymbol\\mu_r$ and `scale` is $\\boldsymbol\\sigma_r$), the same "
+                "numbers in each:", ""] + _scaling(net) if same else []
+        for k, m in enumerate(members):
+            out += [f"### Member {k} (`members[{k}]`" + (f", seed {seeds[k]}" if k < len(seeds) else "") + ")", ""]
+            out += _blocks(m, numbers, 4) + _networks(m["net"], 4, f"members[{k}].net", scaling=not same)
+    else:
+        out += [(f"{n_weights} linear weights, the networks' {_net_count(net) + _window_count(net):,} weights, the {len(d['opponent_mean'])} numbers of δ̄ and the networks' "
+                 f"{2 * len(net['inputs'])} scaling numbers: {n_weights + _net_count(net) + _window_count(net) + len(d['opponent_mean']) + 2 * len(net['inputs']):,} numbers learned from "
+                 "the data. A linear weight " if net else
+                 f"{n_weights} weights and the {len(d['opponent_mean'])} numbers of δ̄: {n_weights + len(d['opponent_mean'])} numbers learned from the data. A weight ") + tail, ""]
+        out += _blocks(d, numbers, 3, d["opponent_mean"]) + (_networks(net) if net else [])
     consts = d.get("constants", {})
     out += ["## Fixed numbers (set, not learned)", ""]
     if consts:
@@ -460,7 +576,8 @@ def document(version: str | None = None, artifacts: Path = ARTIFACTS) -> str:
                 ] if not {"pair_fade", "pair_season"} <= set(consts) else []
     unsaved += [(f"- Height is scaled as (inches − {height[0]}) / {height[1]}; a" if "height_in" not in consts else "- A")
                 + f" player with no listing is a small forward ({POSITIONS[DEFAULT_POSITION]}) (`games.py`).",
-                f"- Ridge λ = {C.RIDGE}; a list longer than {C.MAX_ROSTER} is cut to its {C.MAX_ROSTER} best players before the fives are counted, which happens only "
+                f"- Ridge λ = {C.RIDGE}; a list longer than {C.MAX_ROSTER} is cut to its {C.MAX_ROSTER} best players" + (" by the members' mean score" if members else "")
+                + " before the fives are counted, which happens only "
                 "when the whole list is treated as available (`chart.py`).", ""]
     out += ["In the code, not saved with the weights (the values of the code that wrote this document):", ""] + unsaved
     scores = p.get("scores", {})

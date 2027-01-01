@@ -60,5 +60,7 @@ in_service = "artifacts/IN_SERVICE.json"
 root = "$PORTAL_HANDOFF_DIR/nba_depth_chart"
 status = "$PORTAL_HANDOFF_DIR/nba_depth_chart/last_run.json"
 # PINNED.json there ({"nba_depth_chart": [<version>, ...]}) names the builds the hub must keep however old: those a release of the
-# rotation model in service was fitted on (2026-12-27_6123a3e32c1c, pair_net, from 2026-12-28). Add, do not replace, when a release needs one.
+# rotation model was fitted on. The file is the record; on 2026-12-31 it named three: 2026-12-23_8cff616f0b6d (the training
+# records of its releases), 2026-12-27_6123a3e32c1c (pair_net: the opening law it serves) and 2026-12-29_6519d17e28e5 (its
+# season replay). Add, do not replace, when a release needs one.
 in_service = "hub:nba_depth_chart"

@@ -1,4 +1,4 @@
-# From two entry laws to one: a plan (24 December 2026; updated 25 December)
+# From two entry laws to one: a plan (24 December 2026; updated 25 December; status 31 December)
 
 Aaron John Danielson, Portal Pivot Machine Learning
 
@@ -8,8 +8,8 @@ Two laws answer "who comes in when players go out":
 
 - **The law in service** (`2026-12-23_entry`) covers only a starter's first exit in a game. The bench is the
   non-starters, and its 13 inputs are counted before the game.
-- **The every-change law** (`change.py`, stored, not in service) covers every regulation change: re-entries,
-  bench for bench, and period starts.
+- **The every-change law** (`change.py`; in service beside the entry law since 29 December 2026, as
+  `2026-12-29_change_net` since 30 December) covers every regulation change: re-entries, bench for bench, and period starts.
   - The bench is every available player off the court, less those fouled out or ejected.
   - Its inputs are the same 13, plus the game's state at that second (started, played, rest, minutes left of the
     player's usual, swapping back, how late it is, period start), fouls, and the score margin.
@@ -18,7 +18,8 @@ Two laws answer "who comes in when players go out":
     `2026-12-25_together` (P2, with pairs who come in together, step 10), then `2026-12-26_starter_copy` (B1, a copy of the
     weights for a bench player who started the game, step 11).
   - The text below "Where we are" keeps the record as it was on 24 December; the steps carry what followed.
-- **For now we keep both:** the law in service for first exits, the every-change law for every other change.
+- **For now we keep both:** the entry law for first exits, the every-change law for every other change. Both are in service
+  and every build carries both laws' scores, so a starter's first exit is still answered twice; making them one is this plan.
 
 On 2023-24, fitted to 2018-19 .. 2022-23 (`experiments` record to follow):
 

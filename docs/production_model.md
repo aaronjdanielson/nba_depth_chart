@@ -78,7 +78,7 @@ chart = C.fit([o for o in ops if o.season <= 2024], constants=k, maxiter=20000)
 from nba_depth_chart import net; chart = net.fit([o for o in ops if o.season <= 2024], chart)
 ```
 
-`scripts/fit.py <new version>` does the same for the full form of the code (28 priority, 8 vacancy, 7 pair and 13 five inputs, with the numbers chosen on 22 December 2026), `--form pair_net` for it with the networks, and `--form recent_play`, `--form depth_edge` or `--plain` for the earlier forms; it scores the chart and stores it as a new version. `scripts/promote.py` puts a version in service, only when the user decides.
+`scripts/fit.py <new version>` does the same for the full form of the code (28 priority, 8 vacancy, 7 pair and 13 five inputs, with the numbers chosen on 22 December 2026), `--form pair_net` for it with the networks, `--form ensemble` and `--form window_ensemble` for five such fits averaged, without and with the window, and `--form recent_play`, `--form depth_edge` or `--plain` for the earlier forms; it scores the chart and stores it as a new version. `scripts/promote.py` puts a version in service, only when the user decides.
 
 ## Learned parameters
 

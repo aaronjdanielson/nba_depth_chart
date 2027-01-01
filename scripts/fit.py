@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Fit the chart and store it as a new version: python scripts/fit.py <version> [--form last_game|pair_net|ensemble|recent_play|depth_edge|plain] [--plain]
+"""Fit the chart and store it as a new version: python scripts/fit.py <version> [--form last_game|pair_net|ensemble|window_ensemble|recent_play|depth_edge|plain] [--plain]
 
-Fitted to every season to 2023-24 and scored on 2024-25, in two halves: before 1 February (used to choose) and after. Later
-seasons are not read. The forms:
+Fitted to every season to 2023-24 and scored on 2024-25: the season, and its two halves (to 31 January, from 1 February). The first
+chart (19 December 2026) was chosen on the first half. Every form since was chosen on 2023-24, fitted to 2022-23; 2024-25 only confirms
+it (CLAUDE.md). Later seasons are not read. The forms:
 
     last_game    every input of this code, with the numbers chosen on 22 December 2026 (LAST_GAME): the form chosen in the
                  search of that day (docs/method.md, "Every remaining avenue") (the default)
@@ -12,6 +13,13 @@ seasons are not read. The forms:
     ensemble     pair_net fitted five times from the same last_game, the networks drawn with seeds 0 to 4 (seed 0 is pair_net),
                  the chances averaged: the form chosen and confirmed on 30 December 2026 (docs/literature_ideas.md, idea 10, EP).
                  The members are fitted --workers at a time (default 2), each in its own process
+    window_ensemble
+                 ensemble, then each member fitted onward with a window of each player's part in the team's last ten games
+                 beside its pair network (net.fit_window), the window's first weights drawn with the member's seed, and the chances
+                 averaged: the form chosen and confirmed on 1 January 2027 (docs/literature_ideas.md, ideas 12 and 12b, WE). With
+                 --start <version>, the members of that stored ensemble are the starting fits in place of new ones: it must have been
+                 fitted with the same numbers to the hub's tables as they are now (its provenance's hashes). A member's fit stops
+                 at net.STEPS steps, as chosen
     recent_play  without the team's last game, the shapes of the clock's inputs and the terms of the whole five, with the numbers
                  of replacement.CONSTANTS: the form fitted on 20 and 21 December 2026
     depth_edge   without recent play, a starter's first game back and the depth behind the missing as well: the form of the
@@ -23,6 +31,7 @@ A chart is saved with its form's inputs and numbers only, so its tables have the
 counts out a player the box score marks DNP for a reason other than the coach's decision (games.rosters); the plain keeps the
 rotation model's rule, which counts them available. A version is never overwritten; scripts/promote.py puts one in service."""
 import argparse
+import json
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -46,6 +55,7 @@ LAST_GAME = {**CONSTANTS, "clock_games": [2.0, 25.0], "play_games": [2.0, 25.0],
 FORMS = {"last_game": (dict(), (len(C.PRIORITY), len(VACANCY), len(C.PAIR), len(C.FIVE)), True, LAST_GAME, 20000),
          "pair_net": (dict(), (len(C.PRIORITY), len(VACANCY), len(C.PAIR), len(C.FIVE)), True, LAST_GAME, 20000),
          "ensemble": (dict(), (len(C.PRIORITY), len(VACANCY), len(C.PAIR), len(C.FIVE)), True, LAST_GAME, 20000),
+         "window_ensemble": (dict(), (len(C.PRIORITY), len(VACANCY), len(C.PAIR), len(C.FIVE)), True, LAST_GAME, 20000),
          "recent_play": (dict(priority=C.CLOCK + C.PLAY, five=[]), (len(C.CLOCK + C.PLAY), len(VACANCY), len(C.PAIR), 0), True, CONSTANTS, None),
          "depth_edge": (dict(priority=C.CLOCK, vacancy=VACANCY[:6], five=[]), (len(C.CLOCK), 6, len(C.PAIR), 0), True, CONSTANTS, None),
          "plain": (dict(vacancy=[], pair=[], five=[], priority=[p for p in C.CLOCK if p != "minutes_short_48"]), (len(C.CLOCK), 5, len(C.PAIR_ROLES), 0), False,
@@ -92,26 +102,67 @@ def ensemble(fitted, chart: C.Chart, workers: int) -> C.Chart:
     return C.Chart(m.priority, m.vacancy, m.opponent, m.pair, m.opponent_mean, report, m.dnp_reason_out, m.five, dict(m.constants), m.net, members)
 
 
+def _window_member(q: int) -> C.Chart:
+    return net.fit_window(_WORK["ops"], _WORK["chart"].members[q], seed=SEEDS[q])
+
+
+def window_ensemble(fitted, start: C.Chart, workers: int) -> C.Chart:
+    """Each member of the ensemble ``start`` fitted onward with a window (``net.fit_window``), its seed the member's own, as members
+    of one chart that averages their chances."""
+    with ProcessPoolExecutor(workers, initializer=_start_worker, initargs=(fitted, start)) as pool:
+        members = list(pool.map(_window_member, range(len(SEEDS))))
+    report = dict(n_openings=len(fitted), average="chances", seeds=SEEDS, window=True, start=dict(start.report),
+                  members=[dict(seed=s, converged=m.report["converged"], steps=m.report["steps"], mean_loss=m.report["mean_loss"], message=m.report["message"]) for s, m in zip(SEEDS, members)])
+    m = members[0]
+    return C.Chart(m.priority, m.vacancy, m.opponent, m.pair, m.opponent_mean, report, m.dnp_reason_out, m.five, dict(m.constants), m.net, members)
+
+
+def stored_start(version: str, fitted, numbers: dict, rule: bool, described: list[dict]) -> C.Chart:
+    """The stored ensemble ``version`` as the start of the window fits: refused unless it is an ensemble of SEEDS without a window,
+    fitted with the same numbers and rule of who is available to the hub's tables as they are now (``described``: every input its
+    provenance names must have today's hash, so a table the hub has since corrected is seen)."""
+    c = C.Chart.load(version_dir(version) / "chart.json"); r = c.report
+    if len(c.members) != len(SEEDS) or c.window or r.get("seeds") != SEEDS or r.get("n_openings") != len(fitted) or c.constants != numbers or c.dnp_reason_out != rule:
+        raise ValueError(f"{version} is not an ensemble of the seeds {SEEDS} fitted to these {len(fitted)} openings with these numbers")
+    now = {d["name"]: d["sha256"] for d in described}; then = {d["name"]: d["sha256"] for d in json.loads((version_dir(version) / provenance.FILE).read_text())["inputs"]}
+    changed = sorted(n for n in then if now.get(n) != then[n])
+    if changed or set(now) - set(then):
+        raise ValueError(f"{version} was fitted to other tables than the hub holds now: {changed or sorted(set(now) - set(then))}")
+    return c
+
+
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0]); a.add_argument("version"); a.add_argument("--form", choices=list(FORMS), default="last_game")
     a.add_argument("--plain", action="store_true", help="the same as --form plain")
+    a.add_argument("--start", help="window_ensemble: a stored ensemble whose members are the starting fits")
     a.add_argument("--workers", type=int, default=2, help="ensemble members fitted at once"); a = a.parse_args(); to = version_dir(a.version)
     form = "plain" if a.plain else a.form; use, sizes, rule, numbers, steps = FORMS[form]
     if to.exists():
         print(f"{to} exists; a version is never overwritten"); return 1
+    if a.start and form != "window_ensemble":
+        print("--start is for --form window_ensemble"); return 1
     inputs = Inputs.read(BEFORE); rows, _ = inputs.walk(rule, numbers); ops = C.openings(rows, numbers)
-    fitted = [o for o in ops if o.season <= LAST_FIT]; chart = form_chart(C.fit(fitted, constants=numbers, maxiter=steps, **use), sizes, rule)
-    if not chart.report["converged"]:
-        print("the fit did not converge", chart.report); return 1
+    fitted = [o for o in ops if o.season <= LAST_FIT]
+    if a.start:
+        chart = window_ensemble(fitted, stored_start(a.start, fitted, numbers, rule, inputs.described()), a.workers)
+    else:
+        chart = form_chart(C.fit(fitted, constants=numbers, maxiter=steps, **use), sizes, rule)
+        if not chart.report["converged"]:
+            print("the fit did not converge", chart.report); return 1
     if form == "pair_net":
         chart = net.fit(fitted, chart)
     elif form == "ensemble":
         chart = ensemble(fitted, chart, a.workers)
+    elif form == "window_ensemble" and not a.start:
+        chart = window_ensemble(fitted, ensemble(fitted, chart, a.workers), a.workers)
     sc = scores(chart, [o for o in ops if o.season == SCORED])
     to.mkdir(parents=True); chart.save(to / "chart.json")
-    provenance.write(to, spoke="nba_depth_chart", output="chart", version=a.version, inputs=inputs.described(), scores=sc,
+    described = inputs.described() + ([dict(name=f"artifacts/chart/{a.start}/chart.json", sha256=provenance.file_sha256(version_dir(a.start) / "chart.json"))] if a.start else [])
+    window = dict(window_hidden=net.WINDOW_HIDDEN, window_penalty=net.WINDOW_PENALTY) if chart.window else {}
+    provenance.write(to, spoke="nba_depth_chart", output="chart", version=a.version, inputs=described, scores=sc,
                      settings=dict(fitted_to="2018-19 to 2023-24", ridge=C.RIDGE, form=form, plain=form == "plain", dnp_reason_out=rule, **chart.report,
-                                   **({} if chart.net is None else dict(net=dict(player_hidden=net.PLAYER_HIDDEN, pair_hidden=net.PAIR_HIDDEN, steps=net.STEPS, penalty=net.PENALTY)))))
+                                   **({"start_version": a.start} if a.start else {}),
+                                   **({} if chart.net is None else dict(net=dict(player_hidden=net.PLAYER_HIDDEN, pair_hidden=net.PAIR_HIDDEN, steps=net.STEPS, penalty=net.PENALTY, **window)))))
     for k, v in sc.items():
         print(f"{k:68s} {v}")
     return 0

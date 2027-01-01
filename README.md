@@ -41,8 +41,8 @@ When one starter is missing and the other four start, the player `20 Dec.` ranks
 play` gives the same, `19 Dec.` 54.5% and `plain` 46.0%. Counted correctly with the same weights, `20 Dec.` scores 1.229 and `recent
 play` 1.194: most of the fall is measurement, as the labels were wrong.
 
-The nightly update takes one to two and a half minutes and writes `history`, `history_pairs`, `current`, `replacements` and the
-entry law's three tables to the hub's handoff folder, about 187 MB a build. `scripts/state_history.py`, run when asked, writes
+The nightly update takes about a minute on an awake machine and writes `history`, `history_pairs`, `current`, `replacements` and the
+entry law's three tables to the hub's handoff folder: about 670 MB a build (31 December 2026), 560 MB of it `history_replacements`, which holds both laws' scores and inputs before every played game. `scripts/state_history.py`, run when asked, writes
 `current` and `replacements` as they stood before every past game (`nba_depth_chart_state`, 2024-25 first; `--postseason` adds the play-in and playoffs).
 
 The entry law (`entry.py`, `2026-12-23_entry`, in service since 23 December 2026) says who comes in when starters leave the court.
@@ -50,6 +50,7 @@ On 2024-25 its log loss is 0.945 against 1.237 for the fill rates alone (−0.29
 its chances before each team's next game, and `history_replacements` and `history_own` its scores before every played game.
 The every-change law (`change.py`, `2026-12-29_change_net` with networks, in service since 30 December 2026) covers every change, with game state,
 fouls, the score, pairs who come in together and a starter's own weights (`docs/single_entry_law_plan.md`); builds carry its scores.
+
 ## Known gaps
 
 - It cannot see why a coach changes a five while everyone is available: it is better there than before (1.83 against 1.95), but
@@ -76,5 +77,4 @@ fouls, the score, pairs who come in together and a starter's own weights (`docs/
   code each runs against.
 - `docs/archive/`: the document of the chart when it was part of the rotation model.
 - `spoke.toml`: how to set up, test and run this spoke; what it reads and writes.
-- `CLAUDE.md`: working rules for sessions.
-- The spoke standard: `~/Dropbox/portal_pivot_db/docs/SPOKES.md`.
+- `CLAUDE.md`: working rules for sessions. The spoke standard: `~/Dropbox/portal_pivot_db/docs/SPOKES.md`.

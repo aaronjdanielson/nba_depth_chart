@@ -52,7 +52,7 @@
 \fancyhf{}
 \fancyhead[L]{\small\sffamily\color{navy}NBA depth charts}
 \fancyhead[R]{\small\sffamily\color{muted}Model specification}
-\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 29 December 2026}
+\fancyfoot[L]{\footnotesize\sffamily\color{muted}Aaron John Danielson, Portal Pivot Machine Learning \enspace / \enspace 1 January 2027}
 \fancyfoot[R]{\small\sffamily\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -65,12 +65,14 @@
 \smallskip
 {\normalsize Aaron John Danielson, Portal Pivot Machine Learning}\par
 \smallskip
-{\small Specification of \code{nba_depth_chart} \enspace | \enspace 30 December 2026\\
+{\small Specification of \code{nba_depth_chart} \enspace | \enspace 1 January 2027\\
 In service since 28 December 2026: \code{2026-12-28_pair_net} \enspace | \enspace before it: \code{2026-12-22_last_game}, and \code{2026-12-20_depth_edge}\\
 Beside them: \code{2026-12-20_recent_play}; with who could play corrected, \code{2026-12-21_depth_edge_availability}\\
 and \code{2026-12-21_recent_play_availability}\\
 Beside the chart in service since 23 December 2026: the entry law \code{2026-12-23_entry}\\
-and since 30 December 2026 the every-change law \code{2026-12-29_change_net}; before it, \code{2026-12-26_starter_copy} and \code{2026-12-25_together}}
+and since 30 December 2026 the every-change law \code{2026-12-29_change_net}; before it, \code{2026-12-26_starter_copy} and \code{2026-12-25_together}\\
+Stored, not in service: \code{2026-12-30_ensemble}, and on the hub's tables of 1 January 2027 \code{2027-01-01_ensemble}\\
+and \code{2027-01-01_window_ensemble} (Section~\ref{sec:window-net})}
 
 \begin{keypoint}
 Before each game the model does three things for each team.
@@ -169,6 +171,26 @@ known;
 \end{itemize}
 The half-time five and the minutes come from the stints as recorded, not rounded to the second. The chart uses a tenth of the minutes, the margin held within
 $\pm30$ and divided by ten, and $\log(1+r)$ of the starts in a row $r$. The margin is the one new read from the hub: the points of \code{games}.
+
+\subsection{The window: the team's last ten games}
+\label{sec:window}
+The inputs above are running means and counts. A chart whose network reads the \emph{window} (Section~\ref{sec:window-net}) also has, for each listed
+player $j$, what the box score and the inactive list say of him in each of the team's last $L=10$ games of the season, in order
+(\code{history.window}). Every game of the team counts, its rotation known or not. With $g_1,\dots,g_L$ those games, the oldest first, and $d$ the date of
+tonight's game, the entries of game $g_k$ are
+\begin{itemize}
+\item \emph{on the list}: the box score or the inactive list of $g_k$ names $j$;
+\item \emph{out}: it names him and counts him out, by the chart's rule of who is available (Section~\ref{sec:available});
+\item \emph{started}: the box score marks him a starter;
+\item \emph{minutes}: his box score minutes over 48; zero when he is counted out, and for a line whose minutes are outside $[0,70]$;
+\item \emph{days}: $\log(1+\text{days from } g_k \text{ to } d)/\log 31$, the same for every player of the team;
+\item \emph{missing}: 1 when the season has fewer than $L$ earlier games and slot $k$ is empty; the first slots are the empty ones, and their other five
+entries are zero.
+\end{itemize}
+A player the list of $g_k$ does not name (he was with another team, or not in the league) has zeros there but the days. The window is
+$\mathbf s_j=(s_{j1},\dots,s_{jL})\in\mathbb R^{60}$, six entries a game. Unlike the other inputs these come from the box score alone: \emph{started}
+is the box score's mark, not the stints' first five, and \emph{minutes} are the box score's. Before a team's first game of a season every slot is missing; the
+season before is not read. No game of tonight's date is in the window.
 
 \subsection{Position and height}
 \label{sec:position}
@@ -833,6 +855,93 @@ No single seed beat seed 0 clearly in both seasons. The gain is the average's, m
 model's reader is to compute $\log P(z\mid A)$ of Equation~\eqref{eq:ensemble} from the members' weights as one term of its opening law, and it will measure the
 chart before anyone decides.
 
+\subsection{The team's last ten games, read by the pair network}
+\label{sec:window-net}
+The inputs $\mathbf r_j$ of the networks are running means: they say how much a player has played and started of late, not in which games. A chart
+with a \emph{window} gives the pair network each player's part in the team's last ten games as well, the vector $\mathbf s_j\in\mathbb R^{60}$ of
+Section~\ref{sec:window}. One layer turns it into eight numbers, and the pair network's units read them as they read $\tilde{\mathbf r}$, by sum and product:
+\begin{equation}\label{eq:window}
+\begin{aligned}
+ \mathbf g_j&=\tanh\bigl(\mathbf U\,\mathbf s_j+\mathbf f\bigr),\\
+ \nu_2(i,j)&=\mathbf a^{(2)\top}\tanh\bigl(\mathbf W^{(2)}\,[\,\tilde{\mathbf r}_i+\tilde{\mathbf r}_j;\ \tilde{\mathbf r}_i\odot\tilde{\mathbf r}_j;\ c^{\mathrm H}_{ij}\,]
+ +\mathbf W^{(e)}\,[\,\mathbf g_i+\mathbf g_j;\ \mathbf g_i\odot\mathbf g_j\,]+\mathbf b^{(2)}\bigr).
+\end{aligned}
+\end{equation}
+$\mathbf U\in\mathbb R^{8\times60}$ and $\mathbf f\in\mathbb R^{8}$ are the window's layer and $\mathbf W^{(e)}\in\mathbb R^{8\times16}$ carries its output into the pair
+network's eight units: 616 weights, written $\vartheta_e$, beside the 1,424 of $\vartheta$ and the 59 of $w$. Nothing else of Equation~\eqref{eq:net} changes;
+$\nu_1$ does not read the window. $\mathbf s_j$ is not scaled (its entries are 0 or 1, or of order one). The layer is the same for every player and team, so the
+window adds no weight of anyone's own, and a player new to the team has a window of zeros and days like any other input. In \code{chart.json}, under
+\code{net}, \code{window} holds \code{games} (10), \code{entries} (the six names, in order), \code{U} $=\mathbf U^\top$ (a row for each entry of $\mathbf s_j$, the
+oldest game first), \code{f} $=\mathbf f$ and \code{Pe} $=\mathbf W^{(e)\top}$.
+
+\textbf{Fit.} From a fitted chart with networks (\code{net.fit_window}): every weight starts at that chart's, $\mathbf W^{(e)}$ and $\mathbf f$ at zero, and the
+entries of $\mathbf U$ are drawn from a normal distribution of mean zero and standard deviation $1/\sqrt{60}$, so the start is that chart's own law. All weights are
+then fitted together by the exact likelihood, minimising
+\begin{equation}\label{eq:window-objective}
+ J_e(w,\vartheta,\vartheta_e)=-\ell(w,\vartheta,\vartheta_e)+\tfrac{\lambda}{2}\|w\|^2+\tfrac{\lambda_\nu}{2}\|\vartheta\|^2+\tfrac{\lambda_e}{2}\|\vartheta_e\|^2,
+ \qquad\lambda=\lambda_\nu=\lambda_e=0.01,
+\end{equation}
+with L-BFGS-B and the exact gradient, for at most 3,000 steps. $\lambda_e$ was chosen on 2022--23 from $0.01$ and $0.1$.
+
+\textbf{Five of them averaged.} The form stored is the ensemble of Equation~\eqref{eq:ensemble} with a window in every member (\code{scripts/fit.py}, form
+\code{window_ensemble}): member $s$ is fitted by Equation~\eqref{eq:window-objective} from member $s$ of the ensemble of five pair-network fits, its $\mathbf U$ drawn
+with seed $s$, and the chances of the five are averaged.
+
+\textbf{Choice and check.} Two rules, each written before its fits (\code{docs/literature_ideas.md}, ideas 12 and 12b). First the window on one fit,
+against the same fit carried on without it, with a recurrent layer (a GRU over the ten games) as the other candidate: fitted to 2018--19 to 2022--23
+and scored on 2023--24, the window gave $0.8460$ against $0.8584$ ($-0.0124$, $-0.017$ to $-0.008$) and the recurrent layer did not move; on 2024--25 the
+window was confirmed, $1.0631$ against $1.0770$ ($-0.0139$, $-0.023$ to $-0.005$). Then five windows averaged against five pair-network fits averaged:
+$0.8291$ against $0.8437$ on 2023--24 ($-0.0146$, $-0.020$ to $-0.010$), and on 2024--25, scored once,
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrl@{}}
+\toprule
+Openings of 2024--25 (2,460) & Log loss & Five right & The window ensemble less this (90\% interval) \\
+\midrule
+The chart of 22 December & 1.1016 & 70.8\% & $-0.057$ ($-0.069$ to $-0.044$) \\
+In service (one pair-network fit) & 1.0768 & 70.9\% & $-0.032$ ($-0.040$ to $-0.023$) \\
+One fit with a window & 1.0631 & 72.0\% & $-0.018$ ($-0.024$ to $-0.012$) \\
+Five pair-network fits averaged & 1.0568 & 71.6\% & $-0.012$ ($-0.017$ to $-0.006$) \\
+Five fits with a window, averaged & \textbf{1.0450} & \textbf{72.1\%} & \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The two gains add up: the window is worth about $0.013$ with or without the average, the average about $0.019$ with or without the window. Against the
+ensemble without a window the gain is where the five changed from the team's last game ($-0.017$, $-0.024$ to $-0.010$, in 1,678 openings); where it did not,
+the two are level. Three things qualify the result. Of those ten window fits four stopped before converging (at the 3,000 steps, or at a failed line search).
+2024--25 had been scored twice before for forms of this family, so the last check is weaker than a first look. And these fits were made by the
+experiment's code (\code{experiments/sequence_ensemble.py}, with automatic differentiation); the package's own forward pass gives the same $1.0450$ from
+their weights, and its gradient agrees with theirs.
+
+\textbf{The stored version (1 January 2027, not in service).} \code{2027-01-01_window_ensemble} was fitted by the package to the 14,118 openings of
+2018--19 to 2023--24, from the five members of \code{2027-01-01_ensemble}. Both stages were fitted on the hub's tables of that day: the hub had since
+completed one rotation of 2018--19, so the ensemble of 30 December, fitted to 14,117 openings, could not be the start. On 2024--25, scored once:
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrrr@{}}
+\toprule
+ & & & \multicolumn{3}{c}{Log loss by opening} \\
+\cmidrule(l){4-6}
+Stored version & Log loss & Five right & Starter missing & Five changed & Unchanged \\
+\midrule
+\code{2026-12-28_pair_net}, in service & 1.0768 & 70.9\% & 1.940 & 1.767 & 0.147 \\
+\code{2027-01-01_ensemble} & 1.0577 & 71.5\% & 1.889 & 1.749 & 0.149 \\
+\code{2027-01-01_window_ensemble} & \textbf{1.0440} & \textbf{71.7\%} & 1.875 & 1.715 & 0.146 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\smallnote{Starter missing: a starter of the team's last game is not available (777 openings). Five changed: all five are there and the coach starts
+another five (552). Unchanged: all five are there and start (1,131).}
+
+\noindent The stored fit repeats the experiment's: $1.0440$ against $1.0450$, and $0.014$ below the ensemble without a window against $0.012$. Its fives
+right are $71.7\%$ against the experiment's $72.1\%$, eight openings fewer. The five pair-network fits converged; of the window fits four converged and
+member 0 stopped at the 3,000 steps, its loss the second lowest of the five. A build with this chart writes the windows it read beside its tables
+(Section~\ref{sec:use}), so that a reader can work its chances out again.
+
 \section{Who comes in during a game}
 \label{sec:entry}
 The chart says who starts. Once the game is on, the question is who comes in when a starter goes out. The fill rates of Section~\ref{sec:graph}
@@ -1242,9 +1351,26 @@ File & One row per & Holds \\
 \code{history.parquet} & game, team, listed player & What was known before the game, the vacancy inputs, the chance to start, and who started. \\
 \code{history_pairs.parquet} & game, team, pair of available players & The four inputs of the pair's own history, as they stood before the game. \\
 \code{current.parquet} & team, listed player & The same as \code{history} before the team's next game, without the opponent. \\
+\code{history_}\allowbreak\code{window.parquet}, \code{current_}\allowbreak\code{window.parquet} & the rows of \code{history}, of \code{current} & Only for a chart whose
+network reads the window (Section~\ref{sec:window}): \code{as_of_date}, the date the days are counted to (the game's own in history; in current the day the
+build was made for, since the next game's date is not known there), and for $k=1$ (the oldest) to 10 (the team's last game) \code{game_date_}$k$ and the six
+entries \code{on_list_}$k$, \code{out_}$k$, \code{started_}$k$, \code{minutes_48_}$k$, \code{days_}$k$, \code{missing_}$k$. A reader who knows the date $D$ of the game
+counts the days again, $\log(1+\text{days from \code{game_date_}}k\text{ to }D)/\log 31$; no other entry depends on the date. \\
 \code{replacements.parquet} & team, ordered pair & Both graphs: the counted edges of Section~\ref{sec:graph} and the sums behind them, and $j$'s chance to
 start with and without $i$ (\code{p_start_in}, \code{p_start_in_without_out}). \\
 \code{chart.json} & & The weights, the fixed numbers of the formulas, and who counted as available (\code{constants}). \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\noindent The tables of the game in progress (Section~\ref{sec:entry}) are in the same version:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}L{0.24\linewidth}L{0.25\linewidth}Y@{}}
+\toprule
+File & One row per & Holds \\
+\midrule
 \code{entries.parquet} & team, ordered pair & Only with an entry law in service. Before the team's next game: the inputs of Equation~\eqref{eq:entry} for $j$
 coming in when $i$ leaves and when $i$ stays, the three parts of $s_j$ (\code{leave_score}, \code{stay_score}, \code{own_score}), and the chance that $j$ comes in
 when $i$ leaves the most likely starting five alone (\code{p_enter}). \\
@@ -1345,6 +1471,12 @@ who lost his place.
 \item Whom a coach plays in close games and against strong opponents was tried and did not lower the loss beside recent play (\code{docs/method.md}).
 \item Who could play is read from the box score and the inactive list after the game. A player listed with no note who did not play counts as available,
 and so, in the charts fitted before 21 December 2026, does one marked DNP for an injury.
+\item The window (Section~\ref{sec:window}) counts its days to the date of tonight's game. \code{current} is written before that date is known, so its
+chances count them to the day of the build; a reader who knows the date counts them again from the dates in \code{current_window}.
+A team's first game of a season has an empty window, and the season before is not read.
+\item A rotation counts as known when the hub's stints give five players in every second. Since 31 December 2026 the hub fills a few team-periods it used to
+leave empty with estimated fives (\code{lineup_status} in its stints, which this spoke does not read). In 2018--19 to 2024--25 that is three team-games, none in the
+first period, so no fitted starting five is an estimate; in 2025--26 two team-games have an estimated first period.
 \item Games of 2025--26 and later are forecast but have not been scored. 2024--25 has confirmed four forms and the correction of who could play in turn
 (Sections~\ref{sec:results} and~\ref{sec:last-results}).
 \end{itemize}

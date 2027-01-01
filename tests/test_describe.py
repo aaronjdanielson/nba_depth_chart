@@ -67,3 +67,47 @@ def test_a_chart_with_numbers_of_its_own(tmp_path):
     assert "| `clock_games` | `[2.0, 25.0]` |" in text and "- The player's clock: time constants" not in text and "- The replacement history fades" not in text
     assert "- Height is scaled" not in text and "- A player with no listing is a small forward (SF)" in text
     assert "before the league has any history: 18 minutes, 0.8 played and 0.38 started" in text and "Ridge λ = 0.01" in text
+
+
+def test_an_ensemble_member_by_member_with_and_without_a_window(tmp_path):
+    """An ensemble: its law, what the members share, and each member's numbers and fits; a network that reads the window, with the window's weights."""
+    from nba_depth_chart import net as N
+    from nba_depth_chart.history import WINDOW, WINDOW_ENTRIES
+    rng = np.random.default_rng(4); n = len(N.names()); hp, hq, hw = 4, 3, 2; mean, scale = rng.normal(size=n), rng.uniform(0.5, 2, n)
+
+    def member(seed, window=True):
+        w = (rng.normal(size=(WINDOW * len(WINDOW_ENTRIES), hw)), rng.normal(size=hw), rng.normal(size=(2 * hw, hq))) if window else ()
+        net = N.Net(mean, scale, rng.normal(size=(n, hp)), rng.normal(size=hp), rng.normal(size=hp), rng.normal(size=(2 * n + len(C.PAIR_HISTORY), hq)), rng.normal(size=hq),
+                    rng.normal(size=hq), {}, *w)
+        c = C.Chart(rng.normal(size=len(C.PRIORITY)), rng.normal(size=len(VACANCY)), rng.normal(size=3), rng.normal(size=len(C.PAIR)), np.array([0.5, 0.2, 0.1]),
+                    five=rng.normal(size=len(C.FIVE)), net=net)
+        of_net = dict(mean_loss=0.93, converged=True, steps=1900 + seed, maxiter=3000, penalty=0.01, start=dict(mean_loss=0.979, converged=True, steps=693, maxiter=20000))
+        c.report = dict(mean_loss=0.92, converged=seed != 0, steps=3000 if seed == 0 else 1700, maxiter=3000, penalty=0.01, window_penalty=0.02, start=of_net) if window else of_net
+        return c
+
+    def ensemble(ms):
+        a = ms[0]; return C.Chart(a.priority, a.vacancy, a.opponent, a.pair, a.opponent_mean, five=a.five, net=a.net, members=ms)
+
+    ms = [member(0), member(1)]; stored(tmp_path, "we", ensemble(ms), form="window_ensemble", seeds=[0, 1], start_version="ens"); text = describe.document(artifacts=tmp_path)
+    for m in ms:
+        for x in np.concatenate([m.priority, m.vacancy, m.opponent, m.pair, m.five, *(getattr(m.net, k).ravel() for k in ("W", "b", "a", "P", "e", "c", "U", "f", "Pe"))]):
+            assert describe.exact(x) in text and float(describe.exact(x)) == x
+    for x in np.concatenate([mean, scale, ms[0].opponent_mean]):
+        assert text.count(f"`{describe.exact(x)}`") == 1                                                   # what the members share, once
+    lin = len(C.PRIORITY) + len(VACANCY) + 3 + len(C.PAIR) + len(C.FIVE); nets = n * hp + 2 * hp + (2 * n + len(C.PAIR_HISTORY)) * hq + 2 * hq
+    win = WINDOW * len(WINDOW_ENTRIES) * hw + hw + 2 * hw * hq; per = lin + nets + win
+    assert f"Each of the 2 members has {lin} linear weights and {nets + win:,} network weights ({win:,} of them the window's): {per:,} a member, {2 * per:,} in all." in text
+    assert f"{2 * per + 3 + 2 * n:,} numbers are learned from the data" in text and f"#### Networks ({nets + win:,})" in text
+    assert "an ensemble of 2 members" in text and r"P(S \mid A, O) = \frac{1}{2} \sum_{k=1}^{2} P_k(S \mid A, O)" in text and text.count("```math") == 3
+    assert r"+ \mathbf W^{(e)} [\,\mathbf g_i + \mathbf g_j;\ \mathbf g_i \odot \mathbf g_j\,] + \mathbf b^{(2)}\bigr)" in text and r"\mathbf g_j &= \tanh" in text
+    assert "It converged in 693 steps" in text and "$\\lambda_e$ = 0.02" in text and "the seed (0, 1)" in text
+    assert "| `members[0]` | 0 | 1,900 | yes | 0.9300000 | 3,000 | no: stopped at the limit of steps | 0.9200000 |" in text
+    assert "| `members[1]` | 1 | 1,901 | yes | 0.9300000 | 1,700 | yes | 0.9200000 |" in text
+    assert "python scripts/fit.py <new version> --form window_ensemble --start ens" in text and "### Member 1 (`members[1]`, seed 1)" in text
+    assert "on_list_1 " in text and f"missing_{WINDOW} " in text and "product g2 " in text and "by the members' mean score" in text
+    assert "| 2 | `start_short` |" in text and text.count("| input | meaning | mean | scale |") == 1 and "chart = C.fit(" not in text
+
+    plain = [member(0, False), member(1, False), member(2, False)]; stored(tmp_path, "ens", ensemble(plain), form="ensemble", seeds=[0, 1, 2]); text = describe.document(artifacts=tmp_path)
+    assert "an ensemble of 3 members" in text and "**The window.**" not in text and "The window's layer" not in text and r"\mathbf g_j" not in text
+    assert f"Each of the 3 members has {lin} linear weights and {nets:,} network weights: {lin + nets:,} a member, {3 * (lin + nets):,} in all." in text
+    assert "| `members[2]` | 2 | 1,902 | yes | 0.9300000 |" in text and "python scripts/fit.py <new version> --form ensemble\n" in text and "### Member 2 (`members[2]`, seed 2)" in text

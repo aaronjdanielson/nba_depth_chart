@@ -21,7 +21,8 @@ model's simulated games.
 | 9b | the pair trees fitted with the chart's energy (L: linear and trees; J: N2 and trees) | backfitting a conditional logit with boosted trees | not kept: T2 chosen on 2023-24 (−0.007 against N2), −0.0007 on 2024-25 with the interval across zero; fitting together (L, J) did not beat trees on M0 held fixed |
 | 10 | several fits of `pair_net` from different seeds, averaged | deep ensembles (Lakshminarayanan, Pritzel and Blundell 2017) | kept on the log: EP chosen on 2023-24 (−0.015 against N2), −0.020 on 2024-25 (−0.027 to −0.013); stored as `2026-12-30_ensemble` (1.0568 on 2024-25, member 0 = `pair_net` exactly); not in service, the rotation model to measure it |
 | 11 | self-attention over the available players before the pair network | Set Transformer (Lee et al. 2019) | not kept: neither form passed on 2023-24 against N2+ (pooling D −0.008, interval reaching +0.0004; attention A +0.016, overfit), so nothing was scored on 2024-25 |
-| 12 | a sequence encoder over the team's recent games | transformers or GRUs over event sequences | on 2023-24 the window W passed against N2+ (−0.012, −0.017 to −0.008), the GRU did not move; the 2024-25 confirmation is running |
+| 12 | a sequence encoder over the team's recent games | transformers or GRUs over event sequences | kept: the window W passed on 2023-24 (−0.012 against N2+) and on 2024-25 (1.0631, −0.014, −0.023 to −0.005); the GRU did not move. Level with the ensemble (+0.006, −0.002 to +0.014) |
+| 12b | five window fits averaged | ensembles of seeds (idea 10) on idea 12's form | kept on the log: WE passed on 2023-24 (0.8291, −0.015 against EP) and on 2024-25 (1.0450, −0.012 against EP, −0.017 to −0.006; −0.032 against N2); by its rule the form to package; stored 1 January 2027 as `2027-01-01_window_ensemble` (1.0440 on 2024-25), not in service, the rotation model to measure it |
 
 ## 1a. The pairs version with the score version's weights when one player comes in (26 December 2026)
 
@@ -852,6 +853,176 @@ G barely left its start under $\lambda_e = 10^{-1}$. Only W passes, and the rule
 The scores against M0 read idea 6's file of M0's scores for each opening (`stacking_members.pkl`), which a scratch cleanup emptied on
 31 December. It was rebuilt with idea 6's own code for M0 alone. Today's walk gives the same openings, and the rebuilt M0 gives N2+ the same
 difference from M0, intervals included, as idea 11 recorded (−0.0128, −0.0252 to −0.0012). The rule itself compares only against N2+.
+
+**Confirmation, run 31 December 2026** (W and N2+ fitted to 2018-19 to 2023-24 from N2's fit, scored once on 2024-25, 2,460 openings).
+W converged in 2,446 steps, N2+ in 439.
+
+| form | log loss | five right | against N2+ (90% interval) |
+|---|---|---|---|
+| N2+ | 1.0770 | 0.7085 | |
+| W, window | **1.0631** | **0.7195** | −0.0139 (−0.0226, −0.0053) |
+
+**W is kept.** Against N2 (1.0768) it is −0.0137 (−0.0224, −0.0053). Against M0 (1.1016) it is −0.0385: −0.0446 (−0.0625, −0.0256)
+where the five changed (1,678 openings) and −0.0252 (−0.0419, −0.0079) where it did not (782). N2+ against M0 is −0.0237 and −0.0264 in those
+groups, so on 2024-25 the window's gain is where the five changed.
+
+Against the five-seed ensemble (idea 10, 1.0568 on the same openings), W is +0.0063 (−0.0019, +0.0143). It gets more fives right (0.7195 against
+0.7159), but neither is surely better on log loss. Whether W averaged over seeds beats the ensemble needs a rule of its own, and 2024-25 has
+now been seen twice.
+
+## 12b. Five window fits, averaged (rule written 31 December 2026)
+
+**Why.** The window W (idea 12) and the average of five N2 fits (idea 10, EP) gained in different ways: W reads a player's last ten games, the
+average smooths out the noise of one fit. On 2024-25 each is clear of N2, and W against EP is +0.0063 (−0.0019, +0.0143), level. If the gains add up,
+an average of five W fits (WE) beats both, and it would be the form to package.
+
+**Form.** $P_{\text{WE}}(S \mid A) = \frac{1}{5} \sum_{s=0}^{4} P_{W,s}(S \mid A)$, the average of chances as in EP. Member $s$ is W fitted from
+idea 10's member $s$ (N2 fitted with seed $s$ to the same seasons), its window weights $U$ drawn with seed $s$ and $P_e$, $f$ at zero, so it starts at
+that N2 member exactly. Member 0 is idea 12's W fit. Everything else is idea 12's W: $\lambda_e = 10^{-2}$ (W's inner choice, not chosen again),
+N2's network weights at $\lambda = 10^{-2}$, the linear ones at the chart's ridge, L-BFGS-B up to 3,000 steps. Eight new fits: seeds 1 to 4,
+fitted to 2018-19 to 2022-23 and to 2018-19 to 2023-24 (`experiments/sequence_ensemble.py`). A fit does not score the next season; scores come only
+from the steps below.
+
+**Rule, written down before the fits.**
+
+1. **Choice.** WE fitted to 2018-19 to 2022-23 and scored on 2023-24 against EP fitted to the same seasons (0.8437). WE passes if its 90% interval
+   against EP (games resampled) is below zero.
+2. **Confirmation.** Only if it passes: WE fitted to 2018-19 to 2023-24, scored once on 2024-25 against EP (1.0568). WE is kept if the interval
+   is below zero there too. To save time the members' fits to 2023-24 run before the choice, but nothing is scored on 2024-25 unless WE passes.
+3. **What gets packaged.** If WE is kept, WE. If it fails either step, the user chooses between W alone and EP, which are level on 2024-25.
+
+Each score is also reported against W alone and against N2, with the openings split by whether the five changed. 2024-25 will then have been seen
+a third time (ideas 10, 12 and here), so the confirmation is weaker evidence than a first look; 2025-26 stays unscored.
+
+**Checks before the fits.**
+
+1. WE built from member 0 alone gives idea 12's W loss on every opening of 2023-24 exactly.
+2. Each new member, before its fit, gives its N2 member's loss on 2023-24 (to the 9.5e-7 of idea 11's float32 sums).
+3. EP recomputed here gives idea 10's 2023-24 log loss (0.8437).
+
+**Cost.** Idea 12's W fits took 32 minutes (to 2022-23) and 69 minutes (to 2023-24) alone, so about 4 to 5 hours two at a time.
+
+**The checks, run 31 December 2026 before any fit** (`experiments/sequence_ensemble.py check`).
+
+1. WE from member 0 alone gives idea 12's W on every opening of 2023-24 exactly (largest difference 0, the same fives right).
+2. Members 1 to 4 at their start give their N2 members' losses to 7.0e-7, 8.3e-7, 7.7e-7 and 1.0e-6. The last is a little above the 9.5e-7
+   written in the rule; it is the same float32 summation in the kernel inputs, of the same size.
+3. EP recomputed gives 0.8437, as idea 10 recorded.
+
+**The first run was lost.** The fits started at 16:20 on 31 December. The machine restarted at 17:53 and emptied the scratch folder, which held
+every fitted member of ideas 7, 10 and 12 as well. Nothing had been scored. Everything is fitted again from nothing in a folder that survives a
+restart (`DEPTH_CHART_SCRATCH=~/.cache/nba_depth_chart/experiments`): the walk, M0, the five N2 members and the five W members for each cut, with
+the same code, seeds and settings. Idea 12's penalty choice ($\lambda_e = 10^{-2}$ for W) is taken from this log, not fitted again. The fits to
+2023-24 now start only if WE passes on 2023-24. The refits must reproduce what the log records before WE is scored: N2 0.8584, W 0.8460 and EP 0.8437
+on 2023-24.
+
+**The refits and the checks, finished 1 January 2027.** The fits ran two at a time from 18:12 on 31 December to 06:10 on 1 January (an N2 member
+18 to 81 minutes, a W member 48 to 123). The refits give what the log records on 2023-24: N2 0.8584, W 0.8460, EP 0.8437, M0 0.8712. The three
+checks were run again on the refitted members before the rule: member 0 alone gives idea 12's W exactly (largest difference 0); members 1 to 4
+start within 7.0e-7, 8.3e-7, 7.7e-7 and 1.0e-6 of their N2 members; EP recomputed is 0.8437.
+
+**Choice, run 1 January 2027** (fitted to 2018-19 to 2022-23, scored on 2023-24, 2,460 openings, intervals over games).
+
+| form | log loss | five right | WE less this form (90% interval) |
+|---|---|---|---|
+| M0 | 0.8712 | 0.7683 | −0.0421 (−0.0538, −0.0311) |
+| N2 | 0.8584 | | −0.0293 (−0.0373, −0.0216) |
+| W, one window fit | 0.8460 | 0.7764 | −0.0169 (−0.0234, −0.0106) |
+| EP, five N2 fits | 0.8437 | **0.7797** | −0.0146 (−0.0200, −0.0095) |
+| WE, five window fits | **0.8291** | 0.7785 | |
+
+Against EP, WE is −0.0196 (−0.0271, −0.0118) where the five changed (1,575 openings) and −0.0059 (−0.0109, −0.0008) where it did not (885).
+**WE passes**, so the members were fitted to 2023-24 and the confirmation run.
+
+**Confirmation, run 1 January 2027** (fitted to 2018-19 to 2023-24, scored once on 2024-25, 2,460 openings). The refits give what the log
+records there too: M0 1.1016, N2 1.0768, W 1.0631, EP 1.0568.
+
+| form | log loss | five right | WE less this form (90% interval) |
+|---|---|---|---|
+| M0 | 1.1016 | 0.7081 | −0.0566 (−0.0694, −0.0439) |
+| N2 | 1.0768 | | −0.0318 (−0.0401, −0.0233) |
+| W, one window fit | 1.0631 | 0.7195 | −0.0181 (−0.0242, −0.0122) |
+| EP, five N2 fits | 1.0568 | 0.7159 | −0.0118 (−0.0172, −0.0063) |
+| WE, five window fits | **1.0450** | **0.7207** | |
+
+**WE is kept.** The two gains add up almost in full: the window is worth −0.014 on one fit and −0.012 on the average of five, and averaging
+is worth −0.020 without the window and −0.018 with it. Against EP the gain is where the five changed, −0.0168 (−0.0242, −0.0095) in 1,678
+openings; where it did not, −0.0011 (−0.0079, +0.0051) in 782. Against M0, WE is −0.0703 (−0.0860, −0.0524) where the five changed and −0.0271
+(−0.0422, −0.0119) where it did not. By the rule, WE is the form to package.
+
+What to hold against it:
+
+- **Fits that stopped early.** Of the five window fits to 2022-23, member 0 converged (1,372 steps) and member 3 did (2,376); member 1 stopped
+  at 2,785 steps with the optimiser's line search failing ("ABNORMAL"), and members 2 and 4 reached the limit of 3,000 steps. Of the fits to
+  2023-24, members 0, 1, 2 and 4 converged (2,446, 2,319, 1,991 and 1,400 steps) and member 3 reached the limit. The rule fixed the limit before
+  the fits, so the scores stand as they are; a packaged fit should raise the limit or say which members stopped.
+- **2024-25 has now been seen three times** (ideas 10, 12 and here), so this confirmation is weaker than a first look. 2025-26 stays unscored.
+- **Fives right** moves less than log loss: on 2023-24 EP gets more fives right than WE (0.7797 against 0.7785).
+- Nothing is stored or in service from this log. A stored version needs the window's inputs in the package (each player's last ten team games),
+  the five members' weights, a forward pass the nightly run can make, the rotation model's reader and its trial, and the owner's decision.
+
+**Packaging, 1 January 2027.** The form is in the package, with no PyTorch (`docs/depth_chart.tex`, "The window" and "The team's last ten games,
+read by the pair network"):
+
+- `history.window` builds each listed player's window in the walk, from the box score and the inactive list. On all 16,577 openings it equals the
+  experiment's sequences exactly.
+- `net.Net` holds the window's weights ($U$, $f$, $P_e$) and `net.fit_window` fits them with an exact gradient in numpy. On 300 openings its
+  gradient agrees with the experiment's (automatic differentiation) to 4e-9 on the window's weights; the only larger difference, 1e-5, is in the
+  weights of the whole five, whose sums the package has always taken in single precision.
+- With the experiment's fitted weights, the package's own forward pass (`chart.score`) gives 1.0631 for member 0 and **1.0450 and 0.7207 fives
+  right for WE** on 2024-25, the confirmed numbers.
+- A chart with a window writes `history_window.parquet` and `current_window.parquet` (and, for past states, `state_history_window.parquet`):
+  the sixty numbers for every row of `history` and `current`, with the games' dates. For the chart in service, the code before and after these
+  changes writes the same eight tables exactly.
+- `scripts/fit.py --form window_ensemble` fits the ensemble and then each member's window; `--start <version>` takes a stored ensemble's
+  members as the starting fits, and refuses one fitted to other tables than the hub holds now.
+
+**The hub's tables moved under the fits.** Late on 31 December the hub rebuilt its stints with estimated fives in a few team-periods it had left empty.
+Sacramento's side of game 0021800920 (27 February 2019) became a complete rotation, so there are 14,118 fitted openings, not 14,117, and the
+counted inputs of every later game move a little (chances to start by up to 0.53 in 2018-19 rows, under 3e-6 from 2023-24 on). The experiment's
+fits above were all made before the rebuild. `2026-12-30_ensemble` was fitted to the earlier tables, so it cannot be the start of the stored window
+fits: both stages are fitted again on today's tables, as `2027-01-01_ensemble` and `2027-01-01_window_ensemble`. The stored version is therefore not
+the experiment's fit to the last digit; its own 2024-25 scores are in its `provenance.json`.
+
+**Stored, 1 January 2027.** `scripts/fit.py --form ensemble`, then `--form window_ensemble --start 2027-01-01_ensemble`, each fitted to the 14,118
+openings of 2018-19 to 2023-24 and scored once on the 2,460 of 2024-25. Log loss by opening, from each version's `provenance.json`:
+
+| version | all | five right | a starter of the last game missing (777) | all five there, five changed (552) | all five there, unchanged (1,131) |
+|---|---|---|---|---|---|
+| `2026-12-28_pair_net`, in service | 1.0768 | 0.7089 | 1.9398 | 1.7667 | 0.1473 |
+| `2027-01-01_ensemble` | 1.0577 | 0.7150 | 1.8886 | 1.7492 | 0.1494 |
+| `2027-01-01_window_ensemble` | **1.0440** | **0.7175** | 1.8748 | 1.7150 | 0.1457 |
+
+- The stored fit repeats the experiment: 1.0440 against its 1.0450, and 0.0137 below the stored ensemble against its 0.0118. Against the chart in
+  service it is −0.0328 (the experiment: −0.0318). Fives right are 0.7175 against the experiment's 0.7207, eight openings fewer; the intervals
+  above are the experiment's, and none was drawn again for the stored pair.
+- By half: 0.9651 to 31 January and 1.1520 from 1 February (the stored ensemble 0.9760 and 1.1696; the chart in service 0.9915 and 1.1937).
+- The gain over the stored ensemble is largest where the five changed with all five of the last game there (−0.034), then where a starter of the
+  last game is missing (−0.014); unchanged fives −0.004.
+- Convergence: the five pair-network fits all converged (1,975, 2,851, 1,588, 2,982 and 1,435 steps). Of the window fits, members 1 to 4 converged
+  (1,738, 1,348, 2,682 and 2,646 steps) and member 0 stopped at the limit of 3,000 steps, its loss (0.9265) the second lowest of the five. The limit
+  was left as the rule fixed it.
+- It is stored, not in service.
+
+**Trial build, 1 January 2027.** The nightly tables with the stored chart, in scratch
+(`~/.cache/nba_depth_chart/experiments/trial/window_ensemble/nba_depth_chart/2026-12-31_e485efb0c7b0`), from the same hub tables as the build in
+service of that morning (`2026-12-31_ab1b8cea272e`):
+
+- The in-game tables and both laws are equal to that build's (`change.json` the same bytes). Only the chart's own columns differ: `priority` and
+  `p_start` in `history`; those and `p_start_all_available` in `current`; `p_start_in` and `p_start_in_without_out` in `replacements`;
+  `out_starts`, `in_starts` and `p_enter` in `entries`.
+- Two new files, `history_window.parquet` (341,831 rows, 74 columns) and `current_window.parquet` (525 rows, 73 columns), row for row beside
+  `history` and `current`. The hub declared them that day, with the ensemble's form of `chart.json`, and its check passes on this build. At its
+  request the files' dates are written as `datetime64[us]`, as `history`'s; a first build (`2026-12-31_a2622d68212d`) had them in nanoseconds and
+  is otherwise equal, value for value.
+- The hub has not declared a past state's window files (`state_history_window.parquet`): ask before writing such a state to its folder.
+- The rotation model has the path and the formula. Its reader and its opening-law trial wait for its user.
+- Not built: a 2024-25 past state with this chart. `scripts/state_history.py` refuses a chart that is not in service while the every-change
+  law is in service.
+- `scripts/describe.py` now writes an ensemble member by member, with the window's weights, so a promotion can write
+  `docs/production_model.md`.
+
+Still to come: the rotation model's results, and the owner's decision.
 
 ## Next (planned 28 December 2026)
 

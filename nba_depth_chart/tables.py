@@ -18,6 +18,9 @@ state_history_current, state_history_replacements
 state_history_entries, state_history_unlisted
                ``entries`` (its scores, ``STATE_ENTRIES``) and ``entries_unlisted`` likewise (``state_entries``); only with the every-change
                law in service
+history_window, current_window, state_history_window
+               one row per player of ``history``, ``current`` and ``state_history_current``: his window, the team's last ten games as
+               the chart's network reads them (``window_table``); written only for a chart whose network reads the window
 
 In ``current`` and ``replacements`` the available players are those of the team's last game. The opponent is not known, so its
 terms are left out. A player who has changed teams since is on the old team's list until they are listed by the new one.
@@ -39,7 +42,8 @@ import pandas as pd
 from nba_depth_chart import entry as E
 from nba_depth_chart.chart import Chart, five_context, projected_build
 from nba_depth_chart.games import HEIGHT_IN, POSITIONS
-from nba_depth_chart.history import FEATURES, PAIR_STATS, History, Row, walk
+from nba_depth_chart.history import FEATURES, PAIR_STATS, WINDOW, WINDOW_ENTRIES, History, Row, walk
+from nba_depth_chart.history import window as player_windows
 from nba_depth_chart.replacement import CONSTANTS, PAIR_HISTORY, VACANCY, _apart_edge, pair_inputs, pair_rates, rates, vacancy_inputs
 
 KEYS = {"history": ["game_id", "team_id", "person_id"], "current": ["team_id", "person_id"], "replacements": ["team_id", "out_person_id", "in_person_id"],
@@ -47,7 +51,8 @@ KEYS = {"history": ["game_id", "team_id", "person_id"], "current": ["team_id", "
         "history_replacements": ["game_id", "team_id", "out_person_id", "in_person_id"], "history_own": ["game_id", "team_id", "person_id"],
         "entries_unlisted": ["out_step", "in_step"],
         "state_history_current": ["game_id", "team_id", "person_id"], "state_history_replacements": ["game_id", "team_id", "out_person_id", "in_person_id"],
-        "state_history_entries": ["game_id", "team_id", "out_person_id", "in_person_id"], "state_history_unlisted": ["game_date", "out_step", "in_step"]}
+        "state_history_entries": ["game_id", "team_id", "out_person_id", "in_person_id"], "state_history_unlisted": ["game_date", "out_step", "in_step"],
+        "history_window": ["game_id", "team_id", "person_id"], "current_window": ["team_id", "person_id"], "state_history_window": ["game_id", "team_id", "person_id"]}
 IN_GAME = ["fill", "plays_more", "apart", "depth_edge_directed", "fills", "openings"]       # float32 in history_replacements
 
 
@@ -90,7 +95,7 @@ def start_probabilities(chart: Chart, r: Row, available: np.ndarray, opponent_bu
         five = five_context(r.feats, r.roles, r.past)
     v = vacancy_inputs(r.feats, r.roles, r.pairs, available, r.members, r.past, chart.constants)
     lp, Z = chart.log_probs(chart.scores(r.feats, r.roles, r.pairs, available, opponent_build, r.members, r.past, v), r.roles, available, pair, five,
-                            chart.net_inputs(r.feats, r.roles, v))
+                            chart.net_inputs(r.feats, r.roles, v), player_windows(r) if chart.window else None)
     return np.exp(lp) @ Z
 
 
@@ -128,13 +133,52 @@ def pairs_table(rows: list[Row], const: dict = CONSTANTS) -> pd.DataFrame:
     return out.assign(**{n: x[:, k] for k, n in enumerate(PAIR_HISTORY)})
 
 
-def next_rows(history: History, rows: list[Row]) -> list[Row]:
-    """What is known before every team's next game, over the list of its last one (teams of the latest season)."""
+def next_rows(history: History, rows: list[Row], as_of=None) -> list[Row]:
+    """What is known before every team's next game, over the list of its last one (teams of the latest season). ``as_of``: the date
+    the windows' days are counted to (``history.window``), the day the tables are made for; by default the day after the last game
+    of ``rows``. The next game's own date is not known here: a reader who knows it counts the days again from the games' dates
+    (``window_table``)."""
     last = {r.team_id: r for r in rows}; season = max(r.season for r in rows); out = []
+    as_of = max(r.date for r in rows) + pd.Timedelta(days=1) if as_of is None else pd.Timestamp(as_of)
     for t, r in sorted(last.items()):
         if r.season == season:
-            F, R, P = history.before(t, season, r.members); out.append(Row(r.game_id, t, 0, season, r.date, r.members, r.available, F, R, P, past=history.past(t, season, r.members)))
+            F, R, P = history.before(t, season, r.members)
+            out.append(Row(r.game_id, t, 0, season, r.date, r.members, r.available, F, R, P, past=history.past(t, season, r.members), recent=history.recent(t, season), as_of=as_of))
     return out
+
+
+def window_table(rows: list[Row], key: str = "history") -> pd.DataFrame:
+    """Each listed player's window as the chart's network reads it (``history.window``), for a reader who works the chances out again.
+
+    ``key``: "history" for the rows of the walk (game_id, team_id, person_id), "current" for those of ``next_rows`` (team_id,
+    person_id). Then, for k = 1 (the oldest) to ``history.WINDOW`` (the team's last game):
+
+    as_of_date       the date the days are counted to: the game's own in history, the day the tables were made for in current
+                     (the dates are datetime64[us], as ``history``'s game_date)
+    game_date_k      the date of the team's k-th game of the window; empty where the season has too few earlier games
+    on_list_k .. missing_k
+                     the six entries of ``history.WINDOW_ENTRIES`` for that game, as ``history.window`` defines them
+
+    The network reads the entries game by game, the oldest first: on_list_1 .. missing_1, on_list_2 .. For another date D than
+    as_of_date, days_k = log(1 + days from game_date_k to D) / log(``history.WINDOW_DAYS``), and zero where missing_k is 1; no other
+    entry depends on the date."""
+    ids, blocks, dates, cols = [], [], [], {n: [] for n in (["game_id"] if key == "history" else []) + ["team_id", "as_of_date"]}
+    for r in rows:
+        m = len(r.members); ids.append(r.members.astype(np.int64)); blocks.append(player_windows(r).reshape(m, -1))
+        d = np.full(WINDOW, np.datetime64("NaT"), dtype="datetime64[us]"); d[WINDOW - len(r.recent):] = [np.datetime64(pd.Timestamp(x[0]), "us") for x in r.recent]
+        dates.append(np.broadcast_to(d, (m, WINDOW)))
+        if key == "history":
+            cols["game_id"].append(np.full(m, r.game_id, dtype=object))
+        cols["team_id"].append(np.full(m, r.team_id, dtype=np.int64))
+        cols["as_of_date"].append(np.full(m, np.datetime64(pd.Timestamp(r.date if r.as_of is None else r.as_of), "us"), dtype="datetime64[us]"))
+    X = np.concatenate(blocks) if blocks else np.zeros((0, WINDOW * len(WINDOW_ENTRIES))); D = np.concatenate(dates) if dates else np.zeros((0, WINDOW), dtype="datetime64[us]")
+    out = {n: np.concatenate(v) if v else [] for n, v in cols.items()}; out["person_id"] = np.concatenate(ids) if ids else []
+    order = [*(["game_id"] if key == "history" else []), "team_id", "person_id", "as_of_date"]; out = {n: out[n] for n in order}
+    for k in range(WINDOW):
+        out[f"game_date_{k + 1}"] = D[:, k]
+        for q, n in enumerate(WINDOW_ENTRIES):
+            out[f"{n}_{k + 1}"] = X[:, k * len(WINDOW_ENTRIES) + q]
+    return pd.DataFrame(out).astype({"team_id": "int64", "person_id": "int64"})
 
 
 def current_tables(chart: Chart, rows: list[Row]) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -161,7 +205,8 @@ def state_walk(games, history: History, seasons) -> Iterator[tuple[Row | None, R
     """(state, row) for every team-game of the walk (``history.walk``), in its order; ``row`` is the walk's row of the game.
 
     ``state`` is what ``current`` and ``replacements`` would hold on the morning of the game over the game's own list: the team's
-    history after its last game (its game_id and date), the available players those of that game, as in ``next_rows``. The list is
+    history after its last game (its game_id and date), the available players those of that game, as in ``next_rows``; its windows'
+    days are counted to the game's date. The list is
     the game's, known before it (who is listed says nothing of who plays), so that a player who joined the team since has his own
     rows and one who left has none; where the list is the last game's, the state is exactly what was published that morning.
     ``None`` for a season not in ``seasons``, and for a team's first game of a season, which has no state of its own season."""
@@ -169,7 +214,8 @@ def state_walk(games, history: History, seasons) -> Iterator[tuple[Row | None, R
     for r in walk(games, history):
         p = last.get(r.team_id); s = None
         if r.season in seasons and p is not None and p.season == r.season:
-            s = Row(p.game_id, r.team_id, 0, r.season, p.date, r.members, np.isin(r.members, p.members[p.available]), r.feats, r.roles, r.pairs, past=r.past)
+            s = Row(p.game_id, r.team_id, 0, r.season, p.date, r.members, np.isin(r.members, p.members[p.available]), r.feats, r.roles, r.pairs, past=r.past,
+                    recent=r.recent, as_of=r.date)
         last[r.team_id] = r
         yield s, r
 
@@ -177,7 +223,7 @@ def state_walk(games, history: History, seasons) -> Iterator[tuple[Row | None, R
 def state_cut(state: Row, r: Row) -> Row:
     """The state before ``r``'s game with that game's available players: the walk's row of the game, without its result.
     ``history_table`` of it is the game's ``history`` rows."""
-    return Row(r.game_id, r.team_id, r.opponent, r.season, r.date, state.members, r.available, state.feats, state.roles, state.pairs, r.started, state.past)
+    return Row(r.game_id, r.team_id, r.opponent, r.season, r.date, state.members, r.available, state.feats, state.roles, state.pairs, r.started, state.past, state.recent)
 
 
 def state_tables(chart: Chart, pairs: list[tuple[Row, Row]]) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -229,7 +275,7 @@ def entries_table(entry: E.Entry, chart: Chart, rows: list[Row], change=None) ->
             five = five_context(r.feats, r.roles, r.past) if len(chart.five) else None
             v = vacancy_inputs(r.feats, r.roles, r.pairs, r.available, r.members, r.past, chart.constants)
             lp, Z = chart.log_probs(chart.scores(r.feats, r.roles, r.pairs, r.available, None, r.members, r.past, v), r.roles, r.available, two, five,
-                                    chart.net_inputs(r.feats, r.roles, v))
+                                    chart.net_inputs(r.feats, r.roles, v), player_windows(r) if chart.window else None)
             top = Z[int(np.argmax(lp))].astype(bool)
         c = E.counted(r.feats, r.roles, r.pairs, entry.constants); bench = np.flatnonzero(r.available & ~top)
         for a in np.flatnonzero(top) if len(bench) else []:
@@ -348,6 +394,9 @@ def check(tables: dict[str, pd.DataFrame]) -> None:
     for name, d in tables.items():
         if d.duplicated(KEYS[name]).any():
             raise ValueError(f"{name}: repeated keys")
+    for name, like in (("history_window", "history"), ("current_window", "current"), ("state_history_window", "state_history_current")):
+        if name in tables and (like not in tables or not tables[name][KEYS[name]].reset_index(drop=True).equals(tables[like][KEYS[name]].reset_index(drop=True))):
+            raise ValueError(f"{name}: its rows are not those of {like}")
     for name, by in (("history", ["game_id", "team_id"]), ("current", ["team_id"]), ("state_history_current", ["game_id", "team_id"])):
         if name not in tables:
             continue

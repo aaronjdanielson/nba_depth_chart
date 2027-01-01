@@ -13,7 +13,19 @@ Fitted by exact penalised maximum likelihood over every five, as ``chart.fit``, 
 the chart's, the networks' output weights at zero and their other weights are drawn with seed 0 (normal, sd 1 / sqrt(fan-in)). The
 linear weights carry the chart's ridge, the networks' weights ``PENALTY``; the solver stops at ``STEPS`` steps, the form chosen
 and confirmed (it had not converged there). An ensemble (``chart.Chart.members``, idea 10) holds several such fits whose
-networks were drawn with seeds 0, 1, ..."""
+networks were drawn with seeds 0, 1, ...
+
+A network may also read each player's window (``history.window``; ``docs/literature_ideas.md``, ideas 12 and 12b): his part in the
+team's last ten games, through one layer,
+
+    g_j = tanh(U s_j + f),        s_j his window's entries, the oldest game first (``history.WINDOW_ENTRIES`` for each game),
+
+and the pair network's unit then reads [g_i + g_j, g_i * g_j] as well, through weights ``Pe``:
+
+    c . tanh(P [h_i + h_j, h_i * h_j, q_ij] + Pe [g_i + g_j, g_i * g_j] + e).
+
+``fit_window`` fits it from a chart with a network: every weight starts at that chart's, ``Pe`` and ``f`` at zero and ``U`` drawn with
+the seed, so the fit starts at that chart's own law. The new weights carry ``WINDOW_PENALTY``, the others their penalties as before."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -22,11 +34,13 @@ from functools import lru_cache
 import numpy as np
 
 from nba_depth_chart.games import POSITIONS
+from nba_depth_chart.history import WINDOW, WINDOW_ENTRIES
 from nba_depth_chart.replacement import PAIR_HISTORY, VACANCY
 
 ROLES = [*POSITIONS, "height"]
 PLAYER_HIDDEN, PAIR_HIDDEN, PENALTY, STEPS = 16, 8, 1e-2, 3000
 CELLS = 1_500_000                                   # fives times openings in one batch of the fit
+WINDOW_HIDDEN, WINDOW_PENALTY = 8, 1e-2             # the window's units; the penalty on its weights (U, f, Pe), chosen on 2022-23
 
 
 def names() -> list[str]:
@@ -45,12 +59,31 @@ def incidence(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return i, j, M
 
 
+@lru_cache(maxsize=32)
+def _ends(n: int) -> tuple[np.ndarray, np.ndarray]:
+    """((n, pairs), (n, pairs)) 1 where the player is the first, and the second, of the pair (``incidence``)."""
+    i, j, _ = incidence(n); A, B = np.zeros((n, len(i))), np.zeros((n, len(i))); A[i, np.arange(len(i))] = 1.0; B[j, np.arange(len(i))] = 1.0
+    return A, B
+
+
 @dataclass
 class Net:
     mean: np.ndarray; scale: np.ndarray                 # (len(INPUTS),)
     W: np.ndarray; b: np.ndarray; a: np.ndarray         # the player network: (inputs, PLAYER_HIDDEN), (PLAYER_HIDDEN,), (PLAYER_HIDDEN,)
     P: np.ndarray; e: np.ndarray; c: np.ndarray         # the pair network: (2 inputs + len(PAIR_HISTORY), PAIR_HIDDEN), (PAIR_HIDDEN,), (PAIR_HIDDEN,)
     report: dict = field(default_factory=dict)
+    U: np.ndarray | None = None                         # the window, when the network reads one: (WINDOW * len(WINDOW_ENTRIES), WINDOW_HIDDEN),
+    f: np.ndarray | None = None                         # (WINDOW_HIDDEN,),
+    Pe: np.ndarray | None = None                        # and into the pair network's units, (2 * WINDOW_HIDDEN, PAIR_HIDDEN)
+
+    @property
+    def window(self) -> bool:
+        """Whether the pair network reads each player's window (``history.window``)."""
+        return self.U is not None
+
+    def encode(self, s: np.ndarray) -> np.ndarray:
+        """(m, WINDOW_HIDDEN) g_j of each player's window s (m, WINDOW, len(WINDOW_ENTRIES))."""
+        return np.tanh(np.asarray(s, np.float64).reshape(len(s), -1) @ self.U + self.f)
 
     def h(self, x: np.ndarray) -> np.ndarray:
         return (np.asarray(x, np.float64) - self.mean) / self.scale
@@ -59,17 +92,26 @@ class Net:
         """(m,) the player network's part of each player's score; x (m, len(INPUTS)) unscaled."""
         return np.tanh(self.h(x) @ self.W + self.b) @ self.a
 
-    def pair(self, x: np.ndarray, q: np.ndarray) -> np.ndarray:
-        """(m, m) the pair network's part of each pair's energy, symmetric, zero on the diagonal; q (m, m, len(PAIR_HISTORY))."""
+    def pair(self, x: np.ndarray, q: np.ndarray, s: np.ndarray | None = None) -> np.ndarray:
+        """(m, m) the pair network's part of each pair's energy, symmetric, zero on the diagonal; q (m, m, len(PAIR_HISTORY)); s (m,
+        WINDOW, len(WINDOW_ENTRIES)) the players' windows, which a network with a window needs."""
         h = self.h(x); i, j = np.triu_indices(len(h), 1); out = np.zeros((len(h), len(h)))
-        v = np.tanh(np.concatenate([h[i] + h[j], h[i] * h[j], np.asarray(q)[i, j]], 1) @ self.P + self.e) @ self.c
+        pre = np.concatenate([h[i] + h[j], h[i] * h[j], np.asarray(q)[i, j]], 1) @ self.P + self.e
+        if self.window:
+            if s is None:
+                raise ValueError("a network with a window needs the players' windows (history.window)")
+            g = self.encode(s); pre = pre + np.concatenate([g[i] + g[j], g[i] * g[j]], 1) @ self.Pe
+        v = np.tanh(pre) @ self.c
         out[i, j] = v; out[j, i] = v
         return out
 
     def to_dict(self) -> dict:
-        return dict(inputs=names(), pair_inputs=PAIR_HISTORY, mean=self.mean.tolist(), scale=self.scale.tolist(),
-                    player=dict(W=self.W.tolist(), b=self.b.tolist(), a=self.a.tolist()), pair=dict(P=self.P.tolist(), e=self.e.tolist(), c=self.c.tolist()),
-                    report=self.report)
+        d = dict(inputs=names(), pair_inputs=PAIR_HISTORY, mean=self.mean.tolist(), scale=self.scale.tolist(),
+                 player=dict(W=self.W.tolist(), b=self.b.tolist(), a=self.a.tolist()), pair=dict(P=self.P.tolist(), e=self.e.tolist(), c=self.c.tolist()),
+                 report=self.report)
+        if self.window:
+            d["window"] = dict(games=WINDOW, entries=WINDOW_ENTRIES, U=self.U.tolist(), f=self.f.tolist(), Pe=self.Pe.tolist())
+        return d
 
     @staticmethod
     def from_dict(d: dict, where) -> "Net":
@@ -81,6 +123,12 @@ class Net:
                   d.get("report", {}))
         hp, hq = net.W.shape[-1] if net.W.ndim == 2 else -1, net.P.shape[-1] if net.P.ndim == 2 else -1
         want = dict(mean=(n,), scale=(n,), W=(n, hp), b=(hp,), a=(hp,), P=(2 * n + len(PAIR_HISTORY), hq), e=(hq,), c=(hq,))
+        if "window" in d:
+            w = d["window"]
+            if w.get("games") != WINDOW or w.get("entries") != WINDOW_ENTRIES:
+                raise ValueError(f"{where}: the window's games and entries {w.get('games')}, {w.get('entries')} are not this code's {WINDOW}, {WINDOW_ENTRIES}")
+            net.U, net.f, net.Pe = a(w["U"]), a(w["f"]), a(w["Pe"]); hw = net.U.shape[-1] if net.U.ndim == 2 else -1
+            want.update(U=(WINDOW * len(WINDOW_ENTRIES), hw), f=(hw,), Pe=(2 * hw, hq))
         bad = [k for k, s in want.items() if getattr(net, k).shape != s or not np.isfinite(getattr(net, k)).all()]
         if bad or (net.scale <= 0).any():
             raise ValueError(f"{where}: the network's {bad or ['scale']} are not of the code's form")
@@ -93,11 +141,17 @@ def opening_inputs(o) -> np.ndarray:
 
 
 # The fit. theta holds, in order: the linear weights on the players' inputs (priority, vacancy, opponent), those on the five's
-# (the pair inputs, then the five's), then W, b, a, P, e, c.
+# (the pair inputs, then the five's), then W, b, a, P, e, c; and with a window, then Pe, U, f.
 
-def _shapes(d: int, k: int, p: int) -> dict:
-    return dict(wl=(d,), wc=(k,), W=(p, PLAYER_HIDDEN), b=(PLAYER_HIDDEN,), a=(PLAYER_HIDDEN,), P=(2 * p + len(PAIR_HISTORY), PAIR_HIDDEN), e=(PAIR_HIDDEN,),
-                c=(PAIR_HIDDEN,))
+NEW = ("Pe", "U", "f")                              # the window's weights
+
+
+def _shapes(d: int, k: int, p: int, window: bool = False) -> dict:
+    sh = dict(wl=(d,), wc=(k,), W=(p, PLAYER_HIDDEN), b=(PLAYER_HIDDEN,), a=(PLAYER_HIDDEN,), P=(2 * p + len(PAIR_HISTORY), PAIR_HIDDEN), e=(PAIR_HIDDEN,),
+              c=(PAIR_HIDDEN,))
+    if window:
+        sh.update(Pe=(2 * WINDOW_HIDDEN, PAIR_HIDDEN), U=(WINDOW * len(WINDOW_ENTRIES), WINDOW_HIDDEN), f=(WINDOW_HIDDEN,))
+    return sh
 
 
 def _unpack(theta, sh):
@@ -115,7 +169,7 @@ def _sum2(a, b):
 class _Data:
     """The openings grouped by how many players were available, as ``chart.fit`` groups them."""
 
-    def __init__(self, ops, mean_build, mu=None, sd=None):
+    def __init__(self, ops, mean_build, mu=None, sd=None, window: bool = False):
         from nba_depth_chart import chart as C
         self.n = len(ops); self.groups = []; by: dict = {}
         H = np.concatenate([opening_inputs(o) for o in ops]); self.mu = H.mean(0) if mu is None else mu
@@ -132,21 +186,25 @@ class _Data:
                                 np.stack([C.five_inputs(Z, o.roles, o.five).astype(np.float32) for o in os])], -1)
             Hn = (np.stack([opening_inputs(o) for o in os]) - self.mu) / self.sd
             i, j, _ = incidence(n); Pr = np.stack([o.pair[i, j] for o in os])
-            self.groups.append((Z, X, K, y, Hn, Pr))
+            S = np.stack([o.window for o in os]).reshape(len(os), n, -1) if window else None     # each player's window, its games one after another
+            self.groups.append((Z, X, K, y, Hn, Pr, S))
         self.d, self.k, self.p = self.groups[0][1].shape[-1], self.groups[0][2].shape[-1], self.groups[0][4].shape[-1]
 
     def batches(self):
-        for Z, X, K, y, Hn, Pr in self.groups:
+        for Z, X, K, y, Hn, Pr, S in self.groups:
             b = max(1, CELLS // len(Z))
             for a in range(0, len(y), b):
-                yield Z, X[a:a + b], K[a:a + b], y[a:a + b], Hn[a:a + b], Pr[a:a + b]
+                yield Z, X[a:a + b], K[a:a + b], y[a:a + b], Hn[a:a + b], Pr[a:a + b], None if S is None else S[a:a + b]
 
 
-def _forward(t, Z, X, K, Hn, Pr, y=None):
-    """Energies u (b, C); given the observed fives y, also the summed log loss and its gradient."""
+def _forward(t, Z, X, K, Hn, Pr, y=None, S=None):
+    """Energies u (b, C); given the observed fives y, also the summed log loss and its gradient. S: the windows (b, n, entries), with
+    the window's weights in t."""
     A = np.tanh(Hn @ t["W"] + t["b"]); s = X @ t["wl"] + A @ t["a"]; u = s @ Z.T + (K @ t["wc"].astype(np.float32))
-    i, j, M = incidence(Z.shape[1]); Q = np.concatenate([Hn[:, i] + Hn[:, j], Hn[:, i] * Hn[:, j], Pr], -1)
-    B = np.tanh(Q @ t["P"] + t["e"]); u = u + (B @ t["c"]) @ M.T
+    i, j, M = incidence(Z.shape[1]); Q = np.concatenate([Hn[:, i] + Hn[:, j], Hn[:, i] * Hn[:, j], Pr], -1); pre = Q @ t["P"] + t["e"]
+    if S is not None:
+        G = np.tanh(S @ t["U"] + t["f"]); Q2 = np.concatenate([G[:, i] + G[:, j], G[:, i] * G[:, j]], -1); pre = pre + Q2 @ t["Pe"]
+    B = np.tanh(pre); u = u + (B @ t["c"]) @ M.T
     if y is None:
         return u, None, None
     q = np.arange(len(y)); top = u.max(1, keepdims=True); ex = np.exp(u - top); sm = ex.sum(1, keepdims=True)
@@ -154,19 +212,23 @@ def _forward(t, Z, X, K, Hn, Pr, y=None):
     gs = r @ Z; g["wl"] = _sum2(gs[..., None], X)[0]; g["wc"] = (r.astype(np.float32)[:, None, :] @ K).sum((0, 1)).astype(np.float64)
     g["a"] = _sum2(gs[..., None], A)[0]; dp = gs[..., None] * t["a"] * (1 - A * A); g["W"] = _sum2(Hn, dp); g["b"] = dp.sum((0, 1))
     gp = r @ M; g["c"] = _sum2(gp[..., None], B)[0]; dq = gp[..., None] * t["c"] * (1 - B * B); g["P"] = _sum2(Q, dq); g["e"] = dq.sum((0, 1))
+    if S is not None:
+        h = G.shape[-1]; g["Pe"] = _sum2(Q2, dq); d2 = dq @ t["Pe"].T; ds, dp = d2[..., :h], d2[..., h:]; first, second = _ends(Z.shape[1])
+        dz = (first @ (ds + dp * G[:, j]) + second @ (ds + dp * G[:, i])) * (1 - G * G); g["U"] = _sum2(S, dz); g["f"] = dz.sum((0, 1))
     return u, loss, g
 
 
-def objective(theta, data: _Data, sh: dict, penalty: float, ridge: float) -> tuple[float, np.ndarray]:
+def objective(theta, data: _Data, sh: dict, penalty: float, ridge: float, window_penalty: float = WINDOW_PENALTY) -> tuple[float, np.ndarray]:
     """The mean log loss with the penalties, and its exact gradient."""
     t = _unpack(theta, sh); tot = 0.0; grad = {n: np.zeros(s) for n, s in sh.items()}
-    for Z, X, K, y, Hn, Pr in data.batches():
-        _, loss, g = _forward(t, Z, X, K, Hn, Pr, y); tot += loss
+    for Z, X, K, y, Hn, Pr, S in data.batches():
+        _, loss, g = _forward(t, Z, X, K, Hn, Pr, y, S); tot += loss
         for n in g:
             grad[n] += g[n]
     tot /= data.n; out = []
     for n in sh:
-        w = ridge if n in ("wl", "wc") else penalty; tot += 0.5 * w * float((t[n] ** 2).sum()); out.append((grad[n] / data.n + w * t[n]).ravel())
+        w = ridge if n in ("wl", "wc") else window_penalty if n in NEW else penalty
+        tot += 0.5 * w * float((t[n] ** 2).sum()); out.append((grad[n] / data.n + w * t[n]).ravel())
     return tot, np.concatenate(out)
 
 
@@ -195,3 +257,41 @@ def fit(ops: list, chart, penalty: float = PENALTY, steps: int = STEPS, ridge: f
     wl, wc = t["wl"], t["wc"]
     return C.Chart(wl[:np_].copy(), wl[np_:np_ + nv].copy(), wl[np_ + nv:].copy(), wc[:nq].copy(), chart.opponent_mean, report, chart.dnp_reason_out, wc[nq:].copy(),
                    dict(chart.constants), net)
+
+
+def window_start(sh: dict, chart, seed: int = 0) -> np.ndarray:
+    """theta at the start of ``fit_window``: the chart's weights, then ``Pe`` zero, ``U`` drawn with ``seed``, ``f`` zero."""
+    n = chart.net; rng = np.random.default_rng(seed)
+    t = dict(wl=np.r_[chart.priority, chart.vacancy, chart.opponent], wc=np.r_[chart.pair, chart.five], W=n.W, b=n.b, a=n.a, P=n.P, e=n.e, c=n.c,
+             Pe=np.zeros(sh["Pe"]), U=rng.normal(0, 1 / np.sqrt(sh["U"][0]), sh["U"]), f=np.zeros(sh["f"]))
+    return np.concatenate([np.asarray(t[k], np.float64).ravel() for k in sh])
+
+
+def window_chart(theta: np.ndarray, sh: dict, chart, report: dict | None = None, net_report: dict | None = None):
+    """The chart of the weights ``theta`` (``window_start``'s order), with ``chart``'s numbers and the scaling of its network's inputs."""
+    from nba_depth_chart import chart as C
+    t = _unpack(np.asarray(theta, np.float64), sh); np_, nv = len(C.PRIORITY), len(VACANCY); nq = len(C.PAIR); n = chart.net; wl, wc = t["wl"], t["wc"]
+    net = Net(n.mean.copy(), n.scale.copy(), t["W"].copy(), t["b"].copy(), t["a"].copy(), t["P"].copy(), t["e"].copy(), t["c"].copy(), dict(net_report or {}),
+              t["U"].copy(), t["f"].copy(), t["Pe"].copy())
+    return C.Chart(wl[:np_].copy(), wl[np_:np_ + nv].copy(), wl[np_ + nv:].copy(), wc[:nq].copy(), chart.opponent_mean, dict(report or {}), chart.dnp_reason_out, wc[nq:].copy(),
+                   dict(chart.constants), net)
+
+
+def fit_window(ops: list, chart, seed: int = 0, penalty: float = PENALTY, window_penalty: float = WINDOW_PENALTY, steps: int = STEPS, ridge: float | None = None):
+    """``chart`` (one with a network, fitted to ``ops``) with a window beside its pair network, every weight fitted onward from
+    the chart's: ``Pe`` and ``f`` start at zero and ``U`` is drawn with ``seed`` (normal, sd 1 / sqrt(fan-in)), so the fit starts at the
+    chart's own law. The networks' inputs keep the chart's mean and scale. ``ops`` need their windows (``chart.openings``)."""
+    from scipy.optimize import minimize
+
+    from nba_depth_chart import chart as C
+    if chart.net is None or chart.net.window or chart.members:
+        raise ValueError("the window is fitted from one chart with a network and no window")
+    if any(o.window is None for o in ops):
+        raise ValueError("the openings have no windows")
+    ridge = C.RIDGE if ridge is None else ridge
+    data = _Data(ops, chart.opponent_mean, chart.net.mean, chart.net.scale, window=True); sh = _shapes(data.d, data.k, data.p, window=True)
+    res = minimize(objective, window_start(sh, chart, seed), args=(data, sh, penalty, ridge, window_penalty), jac=True, method=C.SOLVER,
+                   options=dict(C.SOLVER_OPTIONS, maxiter=int(steps)))
+    report = dict(n_openings=len(ops), mean_loss=float(res.fun), converged=bool(res.success), steps=int(res.nit), maxiter=int(steps), message=str(res.message),
+                  penalty=penalty, window_penalty=window_penalty, start=dict(chart.report), **({"seed": seed} if seed else {}))
+    return window_chart(res.x, sh, chart, report, dict(penalty=penalty, window_penalty=window_penalty, steps=int(res.nit), **({"seed": seed} if seed else {})))

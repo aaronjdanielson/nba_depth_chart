@@ -16,6 +16,9 @@ state_history_entries.parquet        ``entries`` likewise, its scores (``tables.
 state_history_unlisted.parquet       ``entries_unlisted`` as it stood on the morning of each date (game_date), likewise
 entry.json, change.json              the laws in service, with the every-change law
 history.parquet                      ``history`` of the same seasons, every game: the season's log a reader of the state needs
+history_window.parquet, state_history_window.parquet
+                                     each player's window before every game, and in its state (``tables.window_table``), for a chart
+                                     whose network reads the window
 chart.json                           the chart in service (or ``--chart``), whose inputs the tables carry
 provenance.json
 
@@ -51,7 +54,7 @@ from nba_depth_chart.chart import Chart  # noqa: E402
 from nba_depth_chart.games import Listings, rosters  # noqa: E402
 from nba_depth_chart.history import History, load_games  # noqa: E402
 from nba_depth_chart.tables import (KEYS, change_columns, check, current_tables, entries_table, history_table, in_game_tables, next_rows, state_cut,  # noqa: E402
-                                    state_entries, state_tables, state_walk, unlisted_table)
+                                    state_entries, state_tables, state_walk, unlisted_table, window_table)
 
 OUT = hub.OUT.parent / "nba_depth_chart_state"
 NO_LEAK = 1e-9                  # check 2: largest difference allowed (the same sums taken in another order)
@@ -74,7 +77,7 @@ def no_leak(chart, cur: pd.DataFrame, rep: pd.DataFrame, games: pd.DataFrame, da
     """Check 2 on one date: the state before its games against ``current_tables`` of a walk of the games before it. Every column,
     for a team whose list is its last game's; the inputs of the players on both lists, for one whose list changed. With ``laws``
     (entry, change), the same for the entries, and the unlisted table of the date against that of the walk."""
-    rows, h = Inputs.read(f"{day:%Y-%m-%d}", postseason).walk(chart.dnp_reason_out, chart.constants); nxt = next_rows(h, rows); c2, r2 = current_tables(chart, nxt)
+    rows, h = Inputs.read(f"{day:%Y-%m-%d}", postseason).walk(chart.dnp_reason_out, chart.constants); nxt = next_rows(h, rows, day); c2, r2 = current_tables(chart, nxt)
     ids = set(games.game_id[games.game_date == day].astype(str)); c, r = cur[cur.game_id.astype(str).isin(ids)], rep[rep.game_id.astype(str).isin(ids)]
     worst, same, changed = 0.0, [], []
     for team, mine in c.groupby("team_id"):
@@ -179,6 +182,10 @@ def build(seasons: list[int], version_of: str | None = None, out: Path = OUT, po
     print(f"walked: {len(rows)} team-games of {', '.join(map(label, seasons))}, {len(pairs)} with a state", flush=True)
     tables = {"history": history_table(chart, rows)}
     tables["state_history_current"], tables["state_history_replacements"] = state_tables(chart, pairs); three = None
+    if chart.window:
+        tables["history_window"] = window_table(rows)
+        w = window_table([s for s, _ in pairs], "current"); w.insert(0, "game_id", np.concatenate([np.full(len(s.members), r.game_id, dtype=object) for s, r in pairs]))
+        tables["state_history_window"] = w                        # the state's windows, keyed by the game they precede; their days are counted to its date
     if laws is not None:
         tables["state_history_entries"] = state_entries(laws[0], chart, pairs, laws[1]); tables["state_history_unlisted"] = pd.concat(unl.values(), ignore_index=True)
         three = check_three(laws, tables["state_history_entries"], [r for _, r in pairs])

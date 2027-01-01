@@ -27,7 +27,9 @@ from 22 December 2026 may walk the games with numbers of its own (``replacement.
 every DNP as available and used the numbers of ``replacement.CONSTANTS``, and its tables are written as before.
 
 A chart may also have a learned energy beside the linear one (``net.py``, ``Chart.net``): a player network added to each
-player's score and a pair network to each five's energy. Only a chart saved with one has it.
+player's score and a pair network to each five's energy. Only a chart saved with one has it. Its pair network may read each
+player's window as well, his part in the team's last ten games (``history.window``, ``Chart.window``): such a chart needs the
+players' windows wherever it needs the network's inputs.
 
 An ensemble (``Chart.members``; ``docs/literature_ideas.md``, idea 10) is several charts with a network, fitted alike from networks
 drawn with different seeds; its chance of a five is the mean of its members' chances,
@@ -48,6 +50,7 @@ from pathlib import Path
 import numpy as np
 
 from nba_depth_chart.history import FEATURES, MARGIN_CLIP
+from nba_depth_chart.history import window as player_windows
 from nba_depth_chart.net import Net
 from nba_depth_chart.replacement import CONSTANTS, FIXED, PAIR_HISTORY, VACANCY, pair_inputs, vacancy_inputs
 
@@ -218,6 +221,11 @@ class Chart:
         return len(self.pair) > len(PAIR_ROLES)
 
     @property
+    def window(self) -> bool:
+        """Whether its network reads each player's window (``history.window``); an ensemble's members all do or none does."""
+        return self.net is not None and self.net.window
+
+    @property
     def features(self) -> list[str]:
         """The features its priority inputs are made from."""
         return FEATURES[:min(len(self.priority), len(FEATURES))]
@@ -240,11 +248,12 @@ class Chart:
         """(m, len(net.names())) the network's inputs of a row's players, with the row's ``vacancy_inputs``; None without a network."""
         return None if self.net is None else np.concatenate([priority_inputs(feats), vacancy, roles], 1)
 
-    def log_probs(self, scores, roles, among=None, pair=None, five=None, net=None) -> tuple[np.ndarray, np.ndarray]:
+    def log_probs(self, scores, roles, among=None, pair=None, five=None, net=None, window=None) -> tuple[np.ndarray, np.ndarray]:
         """(log P of every five, (C, m) the fives) among the players ``among`` (bool; default everyone). ``pair``: (m, m,
         len(PAIR_HISTORY)) from ``replacement.pair_inputs``; without it the pair's own history counts for nothing. ``five``: the row's
         ``five_context``; without it the terms of the whole five count for nothing. ``net``: the players' ``net_inputs``, which a
-        chart with a network needs, with ``pair``. An ensemble's ``scores`` are its members' (``scores``) and its chances their mean."""
+        chart with a network needs, with ``pair``; ``window``: the players' windows (``history.window``), which one whose network reads
+        them needs too. An ensemble's ``scores`` are its members' (``scores``) and its chances their mean."""
         scores = np.asarray(scores)
         if self.members and (scores.ndim != 2 or scores.shape[1] != len(self.members)):
             raise ValueError("an ensemble needs each member's scores (Chart.scores)")
@@ -254,14 +263,14 @@ class Chart:
             ix = np.sort(ix[np.argsort(-mean[ix])[:MAX_ROSTER]])
         Z = fives(len(ix))
         if self.members:
-            lp = np.stack([c._log_probs(Z, ix, scores[:, k], roles, pair, five, net) for k, c in enumerate(self.members)])
+            lp = np.stack([c._log_probs(Z, ix, scores[:, k], roles, pair, five, net, window) for k, c in enumerate(self.members)])
             lp = np.logaddexp.reduce(lp, 0) - math.log(len(self.members))
         else:
-            lp = self._log_probs(Z, ix, scores, roles, pair, five, net)
+            lp = self._log_probs(Z, ix, scores, roles, pair, five, net, window)
         full = np.zeros((len(Z), len(scores))); full[:, ix] = Z
         return lp, full
 
-    def _log_probs(self, Z, ix, scores, roles, pair, five, net) -> np.ndarray:
+    def _log_probs(self, Z, ix, scores, roles, pair, five, net, window=None) -> np.ndarray:
         """(C,) log P of the fives Z of the players ix, from this chart's energy alone."""
         k = len(PAIR_ROLES); u = Z @ scores[ix] + competition(Z, roles[ix]) @ self.pair[:k]
         if pair is not None and self.pair_history:
@@ -271,7 +280,9 @@ class Chart:
         if self.net is not None:
             if net is None or pair is None:
                 raise ValueError("a chart with a network needs the players' net_inputs and the pair inputs")
-            u = u + pair_sums(self.net.pair(np.asarray(net)[ix], np.asarray(pair)[np.ix_(ix, ix)])[..., None])[:, 0]
+            if self.net.window and window is None:
+                raise ValueError("a chart whose network reads the window needs the players' windows (history.window)")
+            u = u + pair_sums(self.net.pair(np.asarray(net)[ix], np.asarray(pair)[np.ix_(ix, ix)], np.asarray(window)[ix] if self.net.window else None)[..., None])[:, 0]
         return u - np.logaddexp.reduce(u)
 
     def priority_scores(self, feats) -> np.ndarray:
@@ -331,6 +342,8 @@ each member have a network and every input."""
         members = [one(w, w.get("report", {})) for w in d["members"]]
         if any(c.net is None for c in members):
             raise ValueError(f"{path}: every member of an ensemble has a network")
+        if len({c.net.window for c in members}) > 1:
+            raise ValueError(f"{path}: some members of the ensemble read the window and some do not")
         first = members[0]
         return Chart(first.priority, first.vacancy, first.opponent, first.pair, first.opponent_mean, d.get("report", {}), rule, first.five, constants, first.net, members)
 
@@ -345,6 +358,7 @@ class Opening:
     opponent_build: np.ndarray | None = None
     pair: np.ndarray | None = None              # (n, n, len(PAIR_HISTORY))
     five: FiveContext | None = None             # over the available players
+    window: np.ndarray | None = None            # (n, history.WINDOW, len(history.WINDOW_ENTRIES)) each available player's window
 
 
 def openings(rows, const: dict = CONSTANTS) -> list[Opening]:
@@ -357,7 +371,8 @@ def openings(rows, const: dict = CONSTANTS) -> list[Opening]:
             continue
         v = vacancy_inputs(r.feats, r.roles, r.pairs, a, r.members, r.past, const)
         out.append(Opening((r.game_id, r.team_id), r.season, r.date, priority_inputs(r.feats)[a], v[a], r.roles[a], r.feats[a], r.started[a], b, r.opponent,
-                           pair=pair_inputs(r.feats, r.roles, r.pairs, const)[np.ix_(a, a)], five=five_context(r.feats, r.roles, r.past).within(np.flatnonzero(a))))
+                           pair=pair_inputs(r.feats, r.roles, r.pairs, const)[np.ix_(a, a)], five=five_context(r.feats, r.roles, r.past).within(np.flatnonzero(a)),
+                           window=player_windows(r)[a]))
     for o in out:
         o.opponent_build = builds.get((o.key[0], o.opponent))
     return out
@@ -419,6 +434,6 @@ def score(chart: Chart, ops: list[Opening]) -> dict[str, np.ndarray]:
 
     for o in ops:
         x = None if chart.net is None else np.concatenate([o.prior, o.vacancy, o.roles], 1); s = player_scores(chart, o, x)
-        lp, Z = chart.log_probs(s, o.roles, pair=o.pair, five=o.five, net=x); y = int(np.flatnonzero((Z == o.started).all(1))[0]); k = int(np.argmax(lp))
+        lp, Z = chart.log_probs(s, o.roles, pair=o.pair, five=o.five, net=x, window=o.window); y = int(np.flatnonzero((Z == o.started).all(1))[0]); k = int(np.argmax(lp))
         loss.append(-lp[y]); exact.append(k == y); hit.append(Z[k] @ o.started)
     return dict(loss=np.array(loss), exact=np.array(exact, float), hit=np.array(hit))

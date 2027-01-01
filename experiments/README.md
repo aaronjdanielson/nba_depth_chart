@@ -20,6 +20,13 @@ names; the theory's test falls back to the system's temporary folder. `score_ver
 | `entry_law.py` | the entry law's forms on 2023-24 and the check against ESPN's charts (`docs/method.md`, "Who comes in during a game"); `scripts/fit_entry.py` confirmed and stored it | this repository's |
 | `settled_five.py`, `standing.py` | a player's standing in place of the last game (`docs/method.md`, "A player's standing, given who is available") | commit 4193759 or later |
 | `score_all_versions.py` | every stored chart on 2024-25, who could play corrected (`docs/method.md`, "How much better, 19 to 23 December 2026") | this repository's |
+| `stacking.py`, `context.py`, `clock.py`, `roles.py`, `drift.py` | ideas 2 to 6 of `docs/literature_ideas.md`: blending charts, context from the other available players, a player's clock, the five's roles, a drifting standing; none kept | this repository's |
+| `neural_energy.py` | idea 7: a learned energy beside the linear one; its form N2 is the chart in service (`2026-12-28_pair_net`, fitted by `scripts/fit.py`) | this repository's |
+| `neural_change.py` | idea 8: the networks of the every-change law in service (`2026-12-29_change_net`, fitted by `scripts/fit_change.py --net`) | this repository's |
+| `boosted_pairs.py` | ideas 9 and 9b: boosted trees as the pair energy, alone and beside N2; not kept | this repository's |
+| `seed_ensemble.py` | idea 10: five N2 fits averaged; stored as `2026-12-30_ensemble` (fitted by `scripts/fit.py --form ensemble`) | this repository's |
+| `set_attention.py` | idea 11: the other available players read by pooling or attention; not kept | this repository's |
+| `sequence_encoder.py`, `sequence_ensemble.py` | ideas 12 and 12b: a player's last ten games through a window (kept on 2023-24 and 2024-25), and five such fits averaged; stored as `2027-01-01_window_ensemble` (fitted by `scripts/fit.py --form window_ensemble`) | this repository's |
 
 ## With this repository's package
 
@@ -29,6 +36,21 @@ names; the theory's test falls back to the system's temporary folder. `score_ver
 
     .venv/bin/python experiments/score_versions.py 2026-12-19_replacement 2026-12-20_depth_edge 2026-12-20_recent_play
     .venv/bin/python experiments/availability.py select recent_play
+
+## The ideas from the literature (25 December 2026 on)
+
+The scripts of ideas 2 to 12b each carry a rule written in `docs/literature_ideas.md` before anything was scored: the form is chosen on
+2023-24 from fits to 2018-19 to 2022-23, and only the chosen form is scored on 2024-25. Three things to know before running one:
+
+- **They build on each other's files** in `DEPTH_CHART_SCRATCH`. `neural_energy.py walk` and `m0` write the openings and the linear fits
+  (`neural/`) that every later idea starts from; `context.py` reads idea 2's `stacking_members.pkl` for its comparison with the linear chart;
+  ideas 10, 11, 12 and 12b start from idea 7's N2 fits, and 12b from idea 10's and 12's members.
+- **Keep `DEPTH_CHART_SCRATCH` in a folder that survives a restart**, for example `~/.cache/nba_depth_chart/experiments`. On 31 December 2026
+  a cleanup and then a restart emptied the system's temporary folder, and with it every fitted member of ideas 7, 10 and 12.
+- **PyTorch** is needed by `neural_change.py`, `set_attention.py`, `sequence_encoder.py` and `sequence_ensemble.py` only. It is installed in
+  `.venv` by hand (2.16) and is in no requirements file: the package, the tests and the nightly update do not use it.
+
+A chart fit takes 25 to 70 minutes and 2 GB on one thread; run two at a time at most while other models are fitting.
 
 ## With an earlier package
 

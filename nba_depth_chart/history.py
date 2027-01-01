@@ -48,7 +48,11 @@ Replacement history, for ordered pairs (i out, j in), fading with every team gam
     start_with, games_with          games both were available, and those j started
 
 Game log (this team, this season): who was available and who started each earlier game with a complete rotation. It is kept
-whole, because how alike an earlier game is to tonight depends on who is available tonight (``replacement.like_context``)."""
+whole, because how alike an earlier game is to tonight depends on who is available tonight (``replacement.like_context``).
+
+Window (this team, this season; ``window``): for each of the team's last ``WINDOW`` games, any game, oldest first, what the box score
+and the inactive list say of a player: on the list, counted out, a starter, his minutes over 48; and how long ago the game was. A
+chart whose network reads it (``net.Net.window``) has each player's own; no other chart uses it."""
 from __future__ import annotations
 
 import math
@@ -74,6 +78,9 @@ PAIR_DECAY, PAIR_SEASON = np.array(list(PAIR_FADE.values())), 0.5
 NEAR_STEP = 0.7                                 # closeness of two positions falls by exp(-0.7) a step
 HALF_S = 1441                                   # the second at which a game's second-half five is read (the half begins at 1440)
 MARGIN_CLIP = 30.0                              # the last margin counts up to 30 points either way (``chart.priority_inputs``)
+WINDOW = 10                                     # the team's last games a player's window holds (``window``)
+WINDOW_ENTRIES = ["on_list", "out", "started", "minutes_48", "days", "missing"]
+WINDOW_DAYS = 31.0                              # days is log(1 + days since the game) / log(WINDOW_DAYS)
 # The numbers of the walk a chart may set for itself, saved with its weights (``replacement.CONSTANTS``). play_games: the time
 # constants of recent play; clock_games: of the player's clock; clock_prior_games: the clock's pull toward the league's mean;
 # pair_fade: the fades of the slow and the fast pair counts (``PAIR_FADE``).
@@ -105,6 +112,7 @@ class Team:
     half: frozenset = frozenset()               # on court when the second half of the last complete game of this season began
     minutes: dict = field(default_factory=dict) # regulation minutes in that game, from the stints
     margin: float = 0.0                         # points less the opponent's in the last game of this season, any game
+    recent: tuple = ()                          # the last WINDOW games of this season, any game, oldest first: (date, {player: (1, out, started, minutes / 48)})
 
     def slots(self, players) -> np.ndarray:
         for p in players:
@@ -131,6 +139,9 @@ class Game:
     half_five: np.ndarray | None = None         # (m,) bool: on court at second HALF_S, from the stints as they are (not rounded)
     stint_minutes: np.ndarray | None = None     # (m,) regulation minutes, from the stints as they are
     margin: float = float("nan")                # the team's points less the opponent's; nan if not known
+    listed: np.ndarray | None = None            # (m, 4) what the list says, for the window: on it, counted out by it, a starter by the box
+                                                # score, box minutes (zero for a player counted out or a line not used). Without it
+                                                # (a game made by hand), every member is on the list, with the walk's own numbers
 
     def matrix(self) -> np.ndarray:
         return np.unpackbits(self.packed, axis=0, count=T_REG).astype(bool)
@@ -146,6 +157,29 @@ class Row:
     pairs: np.ndarray                           # (m, m, len(PAIR_STATS))
     started: np.ndarray | None = None           # (m,) bool: the result, None for a game not played or not complete
     past: np.ndarray | None = None              # (games, m, 2) bool: the team's earlier complete games of this season, oldest first: available, started
+    recent: tuple = ()                          # the team's last WINDOW games of this season before the row was written (``Team.recent``)
+    as_of: pd.Timestamp | None = None           # the date the window's days are counted to, when it is not ``date`` (a row of a game to come)
+
+
+def window(r: Row) -> np.ndarray:
+    """(m, WINDOW, len(WINDOW_ENTRIES)): each member's window, the team's last WINDOW games of the season before the row, oldest first.
+
+    on_list      the box score or the inactive list names him for that game
+    out          it names him and counts him out (``games.rosters``, with the chart's rule of who is available)
+    started      the box score marks him a starter
+    minutes_48   his box score minutes over 48 (zero when he is counted out, and for a line ``games.rosters`` does not use)
+    days         log(1 + days from that game to the row's date) / log(WINDOW_DAYS), the same for every member
+    missing      1 where the season has fewer than WINDOW earlier games: the first slots, whose other entries are zero
+
+    A member the list of a game does not name has zeros there but days. Every game of the team counts, its rotation known or not."""
+    out = np.zeros((len(r.members), WINDOW, len(WINDOW_ENTRIES))); n = len(r.recent); out[:, :WINDOW - n, -1] = 1.0
+    date = pd.Timestamp(r.date if r.as_of is None else r.as_of); members = r.members.tolist()
+    for k, (d, lst) in enumerate(r.recent, start=WINDOW - n):
+        out[:, k, 4] = np.log1p((date - pd.Timestamp(d)).days) / np.log(WINDOW_DAYS)
+        for q, p in enumerate(members):
+            if p in lst:
+                out[q, k, :4] = lst[p]
+    return out
 
 
 def nearness(roles: np.ndarray, near_step: float = NEAR_STEP) -> np.ndarray:
@@ -226,6 +260,11 @@ class History:
         t = self.teams.setdefault(int(team_id), Team()); ix = t.slots(members)
         return t.log[:, ix].copy() if t.season == season else np.zeros((0, len(ix), 2), dtype=bool)
 
+    def recent(self, team_id: int, season: int) -> tuple:
+        """The team's last WINDOW games of this season, oldest first, as ``Row.recent`` holds them; none before its first."""
+        t = self.teams.setdefault(int(team_id), Team())
+        return t.recent if t.season == season else ()
+
     def roles(self, members, season: int) -> np.ndarray:
         return np.stack([self.listings.role(int(p), season) for p in members]) if len(members) else np.zeros((0, 6))
 
@@ -234,8 +273,10 @@ class History:
         t = self.teams.setdefault(g.team_id, Team())
         if t.season != g.season:
             t.season, t.available, t.starts, t.last_two, t.log = g.season, {}, {}, [], np.zeros((0, len(t.index), 2), dtype=bool)
-            t.half, t.minutes = frozenset(), {}
+            t.half, t.minutes, t.recent = frozenset(), {}, ()
         t.margin = g.margin
+        lst = np.stack([np.ones(len(g.members)), ~g.available, g.started, g.seconds / 60.0], 1) if g.listed is None else g.listed
+        t.recent = (*t.recent, (g.date, {p: (1.0, float(v[1]), float(v[2]), float(v[3]) / 48.0) for p, v in zip(g.members.tolist(), lst) if v[0]}))[-WINDOW:]
         play = np.full((len(g.members), 3), np.nan) if g.play is None else g.play
         for p, av, st, sec, box in zip(g.members.tolist(), g.available, g.started, g.seconds, play):
             if not av:
@@ -278,7 +319,7 @@ def walk(games, history: History, with_games: bool = False):
         for g in today:
             F, R, P = history.before(g.team_id, g.season, g.members)
             r = Row(g.game_id, g.team_id, g.opponent, g.season, g.date, g.members, g.available, F, R, P, g.started if g.complete else None,
-                    history.past(g.team_id, g.season, g.members))
+                    history.past(g.team_id, g.season, g.members), history.recent(g.team_id, g.season))
             yield (r, g) if with_games else r
         for g in today:
             history.add(g)
@@ -321,10 +362,12 @@ def load_games(games: pd.DataFrame, roster: pd.DataFrame, stints_of) -> list[Gam
                 if ok:
                     M[:, [pos[p] for p in on.tolist()]] = X
                 starters = set(on[X[0]].tolist()) if ok else set(ids[box].tolist()); line = {p: k for k, p in enumerate(ids.tolist())}
+                lst = np.array([(1.0, not av[line[p]], box[line[p]], play[line[p], 0] if av[line[p]] and not np.isnan(play[line[p], 0]) else 0.0) if p in line
+                                else (0.0, 0.0, 0.0, 0.0) for p in members.tolist()], dtype=np.float64).reshape(len(members), 4)
                 out.append(Game(r.game_id, team, opp, int(season), r.game_date, members, np.array([p in av_ids for p in members.tolist()]),
                                 np.array([p in starters for p in members.tolist()]), M.sum(0) if ok else np.zeros(len(members)), ok,
                                 np.packbits(M, axis=0) if ok else None,
                                 np.array([play[line[p]] if p in line else np.full(len(PLAY), np.nan) for p in members.tolist()]).reshape(len(members), len(PLAY)),
                                 np.array([p in half for p in members.tolist()], dtype=bool), np.array([minutes.get(p, 0.0) for p in members.tolist()]),
-                                points[team] - points[opp]))
+                                points[team] - points[opp], lst))
     return out
